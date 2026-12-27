@@ -1,5 +1,66 @@
 # Repository handoff
 
+## ACP core in the library: the protocol and the agent's process (`feature/pi-agent-acp-core` from `92852a2`) — 27 December 2026
+
+Phase 2a of the Pi agent chat ([plan](pi-agent-chat-plan.md), §3.4 B1–B2 and §8 change 3). No
+physics, solver or file-format change; nothing changes in the window yet (the panel is Phase 2b).
+
+- **`src/acp.rs` — the Agent Client Protocol on FashionCraft's side:** `acp::parse` reads one
+  JSON-RPC line of an agent into `Incoming` (replies, text and reasoning deltas, tool calls with
+  `_meta.tool.name`/`_meta.title`/`rawInput`, notices, peer messages, config options, permission
+  questions; unknown updates are ignored, a line that is not JSON is not a frame). `Session`
+  numbers the app's requests (`initialize` with no file system and no terminal; `session/new` or
+  `session/load` with the MCP server and the session system prompt in ACP's `{mode, content}`
+  shape; `session/prompt` with `_meta.steer` inside `params`, as every adapter reads it;
+  `session/cancel`; `set_config_option`; permission replies) and turns what comes back into
+  `acp::Event`: text in stretches (`Text`, then `TextAppend` every 40 ms or 200 characters),
+  reasoning never inside a tool call's span, one card per tool call found again by `toolCallId`
+  (a result whose start never came opens its card), the loop breaker as a notice (its flag is on
+  the opening card and its text comes in an update without it, known by the call's id; a card
+  whose text never comes is said by its title when the turn ends), open cards closed as "outcome
+  unknown" when a
+  message ends, and `TurnEnded` with the stop reason. Pure: no egui, no process, no clock but the
+  instants it is given.
+- **`src/acp_process.rs` — the agent as a child process:** `AgentProcess::spawn` starts it in a
+  process group of its own (`process_group(0)`; `CREATE_NO_WINDOW` on Windows), reads stdout on
+  a thread (lines past 8 MiB dropped, diagnostics without a word), keeps the last 40 stderr lines,
+  wakes the window through a closure after each message, and `stop` ends the whole tree: stdin
+  closed (an ACP agent ends at end of input), 3 s, TERM to the group, 2 s, KILL, through
+  `libc::killpg` (`libc` is now a direct Unix dependency; it was already in the tree). Dropping a
+  process that was not stopped kills its group. `poll` never blocks; once stdout has ended, each
+  poll gives the process its time, then the next signal when it is due.
+- **The headless MCP session lists no tool that needs the window** (`AppLink::offers` in
+  `src/agent.rs`, `HeadlessSession` in `src/agent_headless.rs`): `render`, `render_settings`,
+  `grab`, `style_line`, `trace_on_body`, `place_graphic`, `attach_prop_3d`. Phase 0 of the plan
+  measured an agent that tried `render` and lost a round to its refusal; a call that names one
+  still gets the reason and the way around it. The window's server lists everything, as before.
+- **Measured** (rustc 1.95.0, 2 jobs, 2 test threads): `cargo build --locked -j 2` (the
+  desktop app) compiles. `cargo test --locked --no-default-features -j 2 -- --test-threads=2`
+  with `--no-fail-fast` and every target but `avatar_maker`: **223 test binaries, 1 764 passed,
+  0 failed, 6 ignored**. `cargo test --locked --features desktop -j 2 -- --test-threads=2` the
+  same way: **224 binaries, 2 801 passed, 0 failed, 37 ignored** (the lib's unit tests run under
+  both). Clippy with `-D warnings` fails on five lints in files this branch does not touch and
+  reports none in its own.
+- **Known limits:** nothing shows in the panel yet. The protocol module is exercised against a
+  hand-written turn and against a session recorded from the real adapter (Phase 1's
+  `feature/pi-agent-adapter`: 7 messages, 29 events — a steer accepted during a turn, a stop
+  answered `cancelled`, a loop breaker shown once as a notice, a refused login and a Pi that
+  dies mid-call each ending its message with the error, 8 cards each naming its tool), not yet
+  against a live agent in the window. On the machine of this run the full suite could not be run exactly as CI runs
+  it: rustc 1.94.0 and 1.95.0 both hit an internal compiler error on `tests/avatar_maker.rs:202`
+  (a const-generic closure in a test this branch does not touch), and clippy 1.95 reports five
+  lints in untouched files (`authoring.rs` ×2, `assistant.rs`, `avatar_rig.rs`, `garment_spec.rs`);
+  CI's stable is newer than both.
+- **Tests:** 30 unit tests in the two modules (the process tests run the test binary as its own
+  scripted agent: polite, deaf, noisy), `tests/acp.rs` (a recorded turn through the public API;
+  with `FASHIONCRAFT_ACP_REPLAY=<file>`, a two-way session recorded from the real adapter is
+  replayed as the app drives it: every card names its tool, the counts are the transcript's), and
+  the headless listing in `tests/headless_cli_and_photo_bench.rs`. Reviewed by a thread that did
+  not write it (`@agent-d24dbd`): three blockers fixed before the merge — the loop breaker's
+  text update carries no flag in the real adapter (known by the call's id, else an empty card
+  opened), reasoning could show between a card and its end (two paths), and these notes claimed
+  more than had been recorded.
+
 ## v0.2.9 community fixes (`t3/v029-comunidad` from `89979c7`) — 18 December 2026
 
 No physics, solver or file-format change.

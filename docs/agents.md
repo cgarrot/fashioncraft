@@ -362,7 +362,9 @@ answers have the window's shapes, because the tools reuse `agent_ops`, `agent_ch
   by default). Avatars from `set_avatar` and `avatar_maker` are made in a temporary folder, their
   shape only (no skin or hair). `set_pose` and `pose_joints` pose at once, not gradually.
 - `render`, `render_settings`, `grab`, `style_line`, `trace_on_body`, `place_graphic` and
-  `attach_prop_3d` need the window and answer with an error that says so.
+  `attach_prop_3d` need the window: a headless session does not list them (an agent that sees
+  `render` tries it and loses a round to its refusal), and a call that names one anyway
+  answers with the reason and the way around it.
 
 ## The tools
 
