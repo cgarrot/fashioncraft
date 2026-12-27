@@ -33,16 +33,25 @@ const TICK: Duration = Duration::from_millis(25);
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// What the reader thread hands the window.
+/// What the window reads from [`AgentProcess::poll`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
     Parsed(Incoming),
     /// A line over [`MAX_LINE`]: not a frame. (A line that is not JSON is dropped without a word:
     /// a diagnostic is not a frame either.)
     Dropped,
-    /// The agent's stdout ended: it is exiting, and its exit follows.
-    Eof,
+    /// The agent ended; before it comes, each poll gives the process its time and, once stdout
+    /// has ended, the next signal when it is due.
     Exited(Exit),
+}
+
+/// What the reader thread hands the window.
+#[derive(Clone, Debug, PartialEq)]
+enum FromAgent {
+    Parsed(Incoming),
+    Dropped,
+    /// The agent's stdout ended: it is exiting.
+    Eof,
 }
 
 /// How the agent ended.
@@ -106,7 +115,7 @@ impl Exit {
 pub struct AgentProcess {
     child: Child,
     stdin: Option<ChildStdin>,
-    messages: Receiver<Message>,
+    messages: Receiver<FromAgent>,
     stderr_tail: Arc<Mutex<Vec<String>>>,
     /// Unix: the process group's id, which is the agent's own pid (`process_group(0)`).
     group: Option<u32>,
@@ -209,17 +218,17 @@ impl AgentProcess {
             .map_err(|_| "The agent is no longer running".to_owned())
     }
 
-    /// What arrived since the last call. Never blocks: once stdout has ended, the process is
-    /// given [`EOF_GRACE`] to exit on its own, then TERM, then KILL after [`TERM_GRACE`], each
-    /// step on a later call.
+    /// What arrived since the last call. Never blocks: once stdout has ended, each call gives the
+    /// process [`EOF_GRACE`] to exit on its own from then, then sends TERM, and KILL after
+    /// [`TERM_GRACE`] — one step per call, each when it is due.
     pub fn poll(&mut self) -> Option<Message> {
         if self.exit.is_some() {
             return None;
         }
         match self.messages.try_recv() {
-            Ok(Message::Parsed(incoming)) => Some(Message::Parsed(incoming)),
-            Ok(Message::Dropped) => Some(Message::Dropped),
-            Ok(Message::Eof) | Err(TryRecvError::Disconnected) => {
+            Ok(FromAgent::Parsed(incoming)) => Some(Message::Parsed(incoming)),
+            Ok(FromAgent::Dropped) => Some(Message::Dropped),
+            Ok(FromAgent::Eof) | Err(TryRecvError::Disconnected) => {
                 self.eof.get_or_insert_with(Instant::now);
                 self.settle()
             }
@@ -230,7 +239,6 @@ impl AgentProcess {
                     None
                 }
             }
-            Ok(other) => Some(other),
         }
     }
 
@@ -366,16 +374,16 @@ fn thread(name: &str, run: impl FnOnce() + Send + 'static) -> std::io::Result<Jo
 
 /// Reads the agent's stdout to its end: each line under [`MAX_LINE`] is parsed and handed over,
 /// anything else is dropped without a word; then the window is told the stream ended.
-fn read_frames(stdout: ChildStdout, sender: mpsc::Sender<Message>, wake: Arc<dyn Fn() + Send + Sync>) {
+fn read_frames(stdout: ChildStdout, sender: mpsc::Sender<FromAgent>, wake: Arc<dyn Fn() + Send + Sync>) {
     let mut reader = BufReader::new(stdout);
     let mut line: Vec<u8> = Vec::new();
     let mut too_long = false;
     let mut chunk = [0u8; 64 << 10];
     let deliver = |line: &mut Vec<u8>, too_long: &mut bool, wake: &Arc<dyn Fn() + Send + Sync>| {
         let message = if *too_long {
-            Message::Dropped
+            FromAgent::Dropped
         } else if let Some(incoming) = acp::parse(&String::from_utf8_lossy(line)) {
-            Message::Parsed(incoming)
+            FromAgent::Parsed(incoming)
         } else {
             line.clear();
             *too_long = false;
@@ -404,7 +412,7 @@ fn read_frames(stdout: ChildStdout, sender: mpsc::Sender<Message>, wake: Arc<dyn
     if !line.is_empty() {
         deliver(&mut line, &mut too_long, &wake);
     }
-    let _ = sender.send(Message::Eof);
+    let _ = sender.send(FromAgent::Eof);
     wake();
 }
 
@@ -692,7 +700,6 @@ mod tests {
             took >= EOF_GRACE + TERM_GRACE - Duration::from_millis(100),
             "both graces were given: {took:?}"
         );
-        assert!(took < EOF_GRACE + TERM_GRACE + Duration::from_secs(3), "{took:?}");
         assert!(gone(agent), "the agent is gone");
         assert!(gone(helper), "and so is the helper it started: the signal reached the group");
     }

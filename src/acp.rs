@@ -244,7 +244,11 @@ fn session_update(update: &Value) -> Incoming {
             }
         }
         Some("turn_ended") => Incoming::TurnEnded { reason: text("stopReason").unwrap_or_default() },
-        Some("config_option_update") => match config_options(update.get("options")) {
+        Some("config_option_update") => match update
+            .get("configOptions")
+            .or_else(|| update.get("options"))
+            .and_then(|value| config_options(Some(value)))
+        {
             Some(options) => Incoming::ConfigOptions(options),
             None => Incoming::Ignored,
         },
@@ -442,6 +446,9 @@ pub struct Session {
     tools: Vec<OpenTool>,
     /// Notice cards already shown, by call id (they come twice on the wire).
     noticed: Vec<String>,
+    /// Notice cards seen, by call id: the flag is on the opening card only, and the update
+    /// that brings the text carries none, so the id is what makes it a notice still.
+    notice_ids: Vec<String>,
     /// Notice cards that ended before their text came: said by their title when the turn ends.
     pending_notices: Vec<(String, String)>,
 }
@@ -471,6 +478,7 @@ impl Session {
             thought_at: None,
             tools: Vec::new(),
             noticed: Vec::new(),
+            notice_ids: Vec::new(),
             pending_notices: Vec::new(),
         }
     }
@@ -634,6 +642,15 @@ impl Session {
                             events.push(Event::Failed("The agent opened no session".into()));
                             return events;
                         };
+                        // A replayed conversation may leave a card without its result: closed now.
+                        for tool in self.tools.drain(..) {
+                            events.push(Event::ToolFinished {
+                                id: tool.id,
+                                name: tool.name,
+                                text: OUTCOME_UNKNOWN.to_owned(),
+                                is_error: true,
+                            });
+                        }
                         self.id = Some(id.to_owned());
                         self.state = State::Ready;
                         if let Some(title) = result.pointer("/agentInfo/title").and_then(Value::as_str) {
@@ -686,7 +703,9 @@ impl Session {
                         events.append(&mut self.flush_text(now));
                     }
                 } else {
-                    events.append(&mut self.take_thought(now));
+                    if self.tools.is_empty() {
+                        events.append(&mut self.take_thought(now));
+                    }
                     events.push(Event::Text(text));
                     self.text = Some(Segment { buffer: String::new(), since: now });
                 }
@@ -700,9 +719,14 @@ impl Session {
             }
             Incoming::UserText { text } => events.push(Event::User(text)),
             Incoming::Tool { id, status, name, title, input, output, notice } => {
-                if notice {
-                    // The adapter's loop breaker: said once, when its text is in (it comes in a
-                    // second update); a card that never gets one is said by its title at the end.
+                if notice && !self.notice_ids.contains(&id) {
+                    self.notice_ids.push(id.clone());
+                }
+                if self.notice_ids.contains(&id) {
+                    // The adapter's loop breaker: a card with no tool behind it. The flag is on
+                    // the opening card only; the text comes in a second update that carries none,
+                    // so the id is what keeps it a notice. Said once, when its text is in; a card
+                    // that never gets one is said by its title when the turn ends.
                     if status.ended() && !self.noticed.contains(&id) {
                         match output {
                             Some(text) => {
@@ -768,8 +792,10 @@ impl Session {
                 events.push(Event::Peer { from, text });
             }
             Incoming::TurnEnded { reason } => {
+                // A turn the agent began on its own: ended by its reason, `error` when it failed.
+                let failed = reason == "error";
                 if self.state == State::InTurn && !self.message_in_flight() {
-                    events.extend(self.finish_turn(reason, false, now));
+                    events.extend(self.finish_turn(reason, failed, now));
                 }
             }
             Incoming::Permission { id, title, options } => events.push(Event::Permission { id, title, options }),
@@ -801,7 +827,7 @@ impl Session {
     /// closed, then the message is answered.
     fn finish_turn(&mut self, reason: String, error: bool, now: Instant) -> Vec<Event> {
         let mut events = self.take_text();
-        events.append(&mut self.take_thought(now));
+        // The cards still open close first: reasoning never shows between a card and its end.
         for tool in self.tools.drain(..) {
             events.push(Event::ToolFinished {
                 id: tool.id,
@@ -810,10 +836,12 @@ impl Session {
                 is_error: true,
             });
         }
+        events.append(&mut self.take_thought(now));
         for (_, title) in self.pending_notices.drain(..) {
             events.push(Event::Notice(title));
         }
         self.noticed.clear();
+        self.notice_ids.clear();
         self.state = State::Ready;
         events.push(Event::TurnEnded { reason, error });
         events
@@ -845,7 +873,7 @@ impl Session {
         let Some(segment) = &mut self.text else {
             return Vec::new();
         };
-        if segment.buffer.is_empty() || (now - segment.since < FLUSH_EVERY && segment.buffer.chars().count() < FLUSH_CHARS) {
+        if segment.buffer.is_empty() || (now.saturating_duration_since(segment.since) < FLUSH_EVERY && segment.buffer.chars().count() < FLUSH_CHARS) {
             return Vec::new();
         }
         segment.since = now;
@@ -869,7 +897,7 @@ impl Session {
         !self.thought.is_empty()
             && self
                 .thought_at
-                .is_some_and(|at| now - at >= FLUSH_EVERY || self.thought.chars().count() >= FLUSH_CHARS)
+                .is_some_and(|at| now.saturating_duration_since(at) >= FLUSH_EVERY || self.thought.chars().count() >= FLUSH_CHARS)
     }
 
     fn take_thought(&mut self, now: Instant) -> Vec<Event> {
@@ -1179,6 +1207,53 @@ mod tests {
     }
 
     #[test]
+    fn the_loop_breakers_text_update_carries_no_flag_as_the_adapter_sends_it() {
+        // The two lines the real adapter writes (recorded session, lines 30-31): the flag is on
+        // the opening card only; the update that brings the text has neither flag nor title.
+        let said = "The same mcp__fashioncraft__scene_summary call failed twice. Do not repeat it. Change approach or ask the person.";
+        let opening = update(
+            "tool_call",
+            json!({"toolCallId": "loop-k4", "title": said, "kind": "other", "status": "completed", "content": [], "_meta": {"notice": true}}),
+        );
+        let text = update(
+            "tool_call_update",
+            json!({"toolCallId": "loop-k4", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": said}}]}),
+        );
+        let mut session = ready();
+        session.begin_turn("Fix it.", &[]).unwrap();
+        assert!(session.handle_at(opening, t0()).is_empty());
+        assert_eq!(session.handle_at(text, t0()), vec![Event::Notice(said.into())], "a notice, never an empty card");
+        assert!(session.open_tools().next().is_none());
+        let events = session.handle_at(Incoming::Reply { id: 3, result: Ok(json!({"stopReason": "end_turn"})) }, t0());
+        assert_eq!(events, vec![Event::TurnEnded { reason: "end_turn".into(), error: false }], "and not said twice at the end");
+    }
+
+    #[test]
+    fn thoughts_stay_out_of_an_open_card_even_when_text_or_the_end_comes() {
+        let mut session = ready();
+        session.begin_turn("Look.", &[]).unwrap();
+        session.handle_at(tool_call("c1", SCENE, json!({})), t0());
+        session.handle_at(thought("Still thinking while it runs. "), t0());
+        // Text that opens a new stretch while the card is open: no reasoning leaks before it.
+        assert_eq!(session.handle_at(chunk("Here is what I found. "), t0()), vec![Event::Text("Here is what I found. ".into())]);
+        // A cancelled turn: the card closes first, the reasoning shows after it.
+        let events = session.handle_at(Incoming::Reply { id: 3, result: Ok(json!({"stopReason": "cancelled"})) }, t0());
+        assert_eq!(
+            events,
+            vec![finished("c1", SCENE, OUTCOME_UNKNOWN, true), Event::Thought("Still thinking while it runs. ".into()), Event::TurnEnded { reason: "cancelled".into(), error: false }]
+        );
+        // And when the card ends normally, the reasoning follows the result.
+        let mut session = ready();
+        session.begin_turn("Look.", &[]).unwrap();
+        session.handle_at(tool_call("c1", SCENE, json!({})), t0());
+        session.handle_at(thought("Wait for it."), t0());
+        assert_eq!(
+            session.handle_at(tool_update("c1", SCENE, "completed", "ok"), t0()),
+            vec![finished("c1", SCENE, "ok", false), Event::Thought("Wait for it.".into())]
+        );
+    }
+
+    #[test]
     fn a_steer_is_answered_at_once_and_the_turn_goes_on() {
         let mut session = ready();
         session.begin_turn("Draft a dress.", &[]).unwrap();
@@ -1267,9 +1342,14 @@ mod tests {
         let events = session.handle_at(Incoming::UserText { text: "Draft a skirt.".into() }, t0());
         assert_eq!(events, vec![Event::User("Draft a skirt.".into())]);
         assert_eq!(session.handle_at(chunk("Skirt drafted."), t0()), vec![Event::Text("Skirt drafted.".into())]);
+        // A card the replay opened and never closed is closed before the session is Ready.
+        session.handle_at(tool_call("c5", SCENE, json!({})), t0());
         let events = session.handle_at(Incoming::Reply { id: 2, result: Ok(json!({"sessionId": "pi-7"})) }, t0());
-        assert!(matches!(&events[0], Event::Ready { session_id, .. } if session_id == "pi-7"));
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0], finished("c5", SCENE, OUTCOME_UNKNOWN, true));
+        assert!(matches!(&events[1], Event::Ready { session_id, .. } if session_id == "pi-7"));
         assert_eq!(session.state(), State::Ready);
+        assert!(session.open_tools().next().is_none());
     }
 
     #[test]
@@ -1324,6 +1404,10 @@ mod tests {
         let ended = update("turn_ended", json!({"stopReason": "end_turn"}));
         assert_eq!(session.handle_at(ended, t0()), vec![Event::TurnEnded { reason: "end_turn".into(), error: false }]);
         assert_eq!(session.state(), State::Ready);
+        // A peer's turn that fails is said to have failed.
+        session.handle_at(update("peer_message", json!({"peer": {"id": "agent-1"}, "content": {"type": "text", "text": "Try again."}})), t0());
+        let failed = update("turn_ended", json!({"stopReason": "error"}));
+        assert_eq!(session.handle_at(failed, t0()), vec![Event::TurnEnded { reason: "error".into(), error: true }]);
         // A nameless peer goes by its id.
         assert!(matches!(update("peer_message", json!({"peer": {"id": "watch"}, "content": {"type": "text", "text": "Still there?"}})), Incoming::Peer { from, .. } if from == "watch"));
     }
@@ -1379,7 +1463,7 @@ mod tests {
         assert_eq!(line(r#"{"jsonrpc":"2.0","method":"_auth/status_update","params":{"authStatus":{"label":"Not logged in"}}}"#), Incoming::AuthStatus("Not logged in".into()));
         assert_eq!(update("current_model_update", json!({"currentModelId": "zai/glm-5.4"})), Incoming::ModelChanged("zai/glm-5.4".into()));
         assert_eq!(
-            update("config_option_update", json!({"options": [{"type": "select", "id": "model", "name": "Modèle", "currentValue": "a", "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]}]})),
+            update("config_option_update", json!({"configOptions": [{"type": "select", "id": "model", "name": "Modèle", "currentValue": "a", "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]}]})),
             Incoming::ConfigOptions(vec![ConfigOption { id: "model".into(), name: "Modèle".into(), current: Some("a".into()), choices: vec![("a".into(), "A".into()), ("b".into(), "B".into())] }])
         );
         let mut session = ready();

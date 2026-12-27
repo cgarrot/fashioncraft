@@ -1,7 +1,8 @@
-//! The ACP session against recorded agent output: a whole message as the FashionCraft adapter
-//! sends it (`tests/fixtures/acp/`), through the public `fashioncraft::acp` API, with no process.
-//! With `FASHIONCRAFT_ACP_REPLAY=<file>` the same read runs over a transcript recorded from a
-//! real adapter (`docs/pi-agent-chat-plan.md` §3.2): every line that is a JSON object must parse.
+//! The ACP session against recorded agent output: a whole message in the adapter's shapes
+//! (`tests/fixtures/acp/`, written by hand from the contract of `docs/pi-agent-chat-plan.md`
+//! §3.2; one line, `_auth/status_update`, is there for other adapters, ours sends none), through
+//! the public `fashioncraft::acp` API, with no process. With `FASHIONCRAFT_ACP_REPLAY=<file>` the
+//! same read replays a two-way session recorded from the real adapter, as the app drives it.
 
 use fashioncraft::acp::{Event, Incoming, Session, State, parse};
 use serde_json::json;
@@ -277,8 +278,23 @@ fn a_recorded_session_with_the_real_adapter_replays_as_the_app_drives_it() {
     assert!(messages >= 3, "the transcript holds {messages} messages");
     assert_eq!(session.state(), State::Ready, "the last message ended");
     assert!(session.open_tools().next().is_none(), "no card left open");
-    assert!(events.iter().any(|e| matches!(e, Event::TurnEnded { error: true, .. })), "a Pi that dies ends its message with the error");
+    // Every card names its tool: a notice never opens an empty one.
+    for event in &events {
+        if let Event::ToolStarted { id, name, .. } = event {
+            assert!(!name.is_empty(), "a card with no tool ({file}): {event:?}");
+            assert!(!id.starts_with("loop-"), "the loop breaker is a notice, not a card: {event:?}");
+        }
+    }
+    let count = |kind: &str| kinds.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n);
+    // The transcript: `tool` (two calls), `loop` (four failures, one notice), `big` (one), a
+    // message that waits and is stopped, and a Pi that dies mid-call (its card, closed unknown).
+    assert_eq!((count("tool-start"), count("tool-done"), count("tool-failed")), (8, 3, 5), "{kinds:?}");
+    assert_eq!(count("notice"), 1, "{kinds:?}");
+    assert_eq!(count("turn-failed"), 2, "the refused login and the Pi that died: {kinds:?}");
+    assert!(
+        events.iter().any(|e| matches!(e, Event::TurnEnded { reason, error: true } if reason.contains("exited"))),
+        "a Pi that dies mid-call ends its message with that error: {kinds:?}"
+    );
     assert!(events.iter().any(|e| matches!(e, Event::TurnEnded { reason, error: false } if reason == "cancelled")), "a stop ends the message as cancelled");
-    assert!(events.iter().any(|e| matches!(e, Event::Notice(_))), "the loop breaker is a notice");
     assert!(events.iter().all(|e| !matches!(e, Event::Failed(_))), "the session itself never failed");
 }

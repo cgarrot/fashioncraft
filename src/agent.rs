@@ -997,7 +997,7 @@ pub trait AppLink {
     fn call(&mut self, name: &str, arguments: &Value) -> ToolResult;
     /// Whether the agent is offered `tool`. A headless session lists none of the tools that need
     /// the window, rather than listing tools that can only answer with an error.
-    fn offers(&mut self, tool: &Tool) -> bool {
+    fn offers(&self, tool: &Tool) -> bool {
         let _ = tool;
         true
     }

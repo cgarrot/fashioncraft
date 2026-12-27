@@ -15,8 +15,10 @@ physics, solver or file-format change; nothing changes in the window yet (the pa
   `session/cancel`; `set_config_option`; permission replies) and turns what comes back into
   `acp::Event`: text in stretches (`Text`, then `TextAppend` every 40 ms or 200 characters),
   reasoning never inside a tool call's span, one card per tool call found again by `toolCallId`
-  (a result whose start never came opens its card), the loop breaker as a notice (said when its
-  text is in, else by its title at the turn's end), open cards closed as "outcome unknown" when a
+  (a result whose start never came opens its card), the loop breaker as a notice (its flag is on
+  the opening card and its text comes in an update without it, known by the call's id; a card
+  whose text never comes is said by its title when the turn ends), open cards closed as "outcome
+  unknown" when a
   message ends, and `TurnEnded` with the stop reason. Pure: no egui, no process, no clock but the
   instants it is given.
 - **`src/acp_process.rs` — the agent as a child process:** `AgentProcess::spawn` starts it in a
@@ -25,8 +27,8 @@ physics, solver or file-format change; nothing changes in the window yet (the pa
   wakes the window through a closure after each message, and `stop` ends the whole tree: stdin
   closed (an ACP agent ends at end of input), 3 s, TERM to the group, 2 s, KILL, through
   `libc::killpg` (`libc` is now a direct Unix dependency; it was already in the tree). Dropping a
-  process that was not stopped kills its group. `poll` never blocks and escalates by itself once
-  stdout has ended.
+  process that was not stopped kills its group. `poll` never blocks; once stdout has ended, each
+  poll gives the process its time, then the next signal when it is due.
 - **The headless MCP session lists no tool that needs the window** (`AppLink::offers` in
   `src/agent.rs`, `HeadlessSession` in `src/agent_headless.rs`): `render`, `render_settings`,
   `grab`, `style_line`, `trace_on_body`, `place_graphic`, `attach_prop_3d`. Phase 0 of the plan
@@ -41,18 +43,23 @@ physics, solver or file-format change; nothing changes in the window yet (the pa
   reports none in its own.
 - **Known limits:** nothing shows in the panel yet. The protocol module is exercised against a
   hand-written turn and against a session recorded from the real adapter (Phase 1's
-  `feature/pi-agent-adapter`: 6 messages, 28 events, a steer accepted during a turn, a stop
-  answered `cancelled`, a Pi that dies mid-call, the loop breaker), not yet against a live agent
-  in the window. On the machine of this run the full suite could not be run exactly as CI runs
+  `feature/pi-agent-adapter`: 7 messages, 29 events — a steer accepted during a turn, a stop
+  answered `cancelled`, a loop breaker shown once as a notice, a refused login and a Pi that
+  dies mid-call each ending its message with the error, 8 cards each naming its tool), not yet
+  against a live agent in the window. On the machine of this run the full suite could not be run exactly as CI runs
   it: rustc 1.94.0 and 1.95.0 both hit an internal compiler error on `tests/avatar_maker.rs:202`
   (a const-generic closure in a test this branch does not touch), and clippy 1.95 reports five
   lints in untouched files (`authoring.rs` ×2, `assistant.rs`, `avatar_rig.rs`, `garment_spec.rs`);
   CI's stable is newer than both.
-- **Tests:** 28 unit tests in the two modules (the process tests run the test binary as its own
+- **Tests:** 30 unit tests in the two modules (the process tests run the test binary as its own
   scripted agent: polite, deaf, noisy), `tests/acp.rs` (a recorded turn through the public API;
   with `FASHIONCRAFT_ACP_REPLAY=<file>`, a two-way session recorded from the real adapter is
-  replayed as the app drives it), and the headless listing in
-  `tests/headless_cli_and_photo_bench.rs`.
+  replayed as the app drives it: every card names its tool, the counts are the transcript's), and
+  the headless listing in `tests/headless_cli_and_photo_bench.rs`. Reviewed by a thread that did
+  not write it (`@agent-d24dbd`): three blockers fixed before the merge — the loop breaker's
+  text update carries no flag in the real adapter (known by the call's id, else an empty card
+  opened), reasoning could show between a card and its end (two paths), and these notes claimed
+  more than had been recorded.
 
 ## v0.2.9 community fixes (`t3/v029-comunidad` from `89979c7`) — 18 December 2026
 
