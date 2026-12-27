@@ -333,7 +333,7 @@ impl Atelier {
 
     /// Stops the message being answered: the agent is asked to cancel, and ends for good if it
     /// does not answer within [`STOP_GRACE`]. A start that has not answered yet is given up.
-    pub(super) fn acp_stop(&mut self) {
+    pub(super) fn acp_stop(&mut self, ctx: &egui::Context) {
         let Some(acp) = self.acp() else { return };
         let starting = acp.session.state() == State::Starting;
         match acp.session.cancel() {
@@ -349,6 +349,7 @@ impl Atelier {
                     i18n::tr(self.prefs.language, "Stopped.").into(),
                 ));
                 self.acp_end_process(false);
+                self.assistant_send_queued(ctx);
             }
             None => {}
         }
@@ -453,6 +454,7 @@ impl Atelier {
                     self.assistant.entries.push(Entry::Problem(why));
                 }
                 self.acp_end_process(false);
+                self.assistant_send_queued(ctx);
             }
         }
     }
@@ -466,8 +468,21 @@ impl Atelier {
         for event in events {
             // The conversation's log, as the other providers write it (assistant_log_update).
             match &event {
-                Event::Ready { agent, meta, .. } => {
-                    self.assistant_log(json!({"acp": "ready", "agent": agent, "meta": meta}))
+                Event::Ready {
+                    agent,
+                    meta,
+                    config,
+                    ..
+                } => {
+                    let models = config
+                        .iter()
+                        .find(|o| o.id == "model")
+                        .map_or(0, |o| o.choices.len());
+                    let levels = config
+                        .iter()
+                        .find(|o| o.id == "thinkingLevel")
+                        .map_or(0, |o| o.choices.len());
+                    self.assistant_log(json!({"acp": "ready", "agent": agent, "meta": meta, "models": models, "levels": levels}))
                 }
                 Event::Text(text) => self.assistant_log(json!({"assistant": text})),
                 Event::TextAppend(text) => self.assistant_log(json!({"assistant_more": text})),
@@ -491,9 +506,15 @@ impl Atelier {
                 _ => {}
             }
             match event {
-                Event::Ready { agent, meta, .. } => {
+                Event::Ready {
+                    agent,
+                    meta,
+                    config,
+                    ..
+                } => {
                     if let Some(acp) = self.acp() {
                         acp.meta = meta.clone();
+                        acp.config = config;
                     }
                     let model = self.acp().and_then(|acp| acp.model().map(str::to_owned));
                     if let Some(model) = &model {
@@ -508,6 +529,7 @@ impl Atelier {
                     )));
                 }
                 Event::Failed(why) => {
+                    self.assistant.failure = Some(why.clone());
                     self.assistant.entries.push(Entry::Problem(why));
                     failed = true;
                 }
@@ -694,6 +716,13 @@ impl Atelier {
                 }
             }
         }
+        if failed {
+            // A start that failed frees the panel: nothing runs, the next message starts again.
+            if let Some(acp) = self.acp() {
+                acp.stopping = None;
+            }
+            self.acp_end_process(false);
+        }
         if ended || failed {
             if let Some((_, (_, end))) = self.assistant.turn_times.iter_mut().next_back() {
                 end.get_or_insert_with(Instant::now);
@@ -869,18 +898,23 @@ impl Atelier {
     /// offers them (nothing to pick before it is connected).
     pub(super) fn acp_menus(&mut self, ui: &mut egui::Ui) {
         let Some(acp) = self.assistant.acp.as_ref() else {
-            ui.label(egui::RichText::new("its own model").size(12.).weak());
+            ui.label(
+                egui::RichText::new(i18n::tr(self.prefs.language, "its own model"))
+                    .size(12.)
+                    .weak(),
+            );
             return;
         };
         let lang = self.prefs.language;
         let (models, model) = acp.choices("model");
         let (levels, level) = acp.choices("thinkingLevel");
         let mut picked = None;
+        let own = i18n::tr(lang, "its own model");
         if models.is_empty() {
             let shown = model
                 .as_deref()
                 .map(fashioncraft::assistant::model_name)
-                .unwrap_or_else(|| "its own model".into());
+                .unwrap_or_else(|| own.to_owned());
             ui.label(egui::RichText::new(shown).size(12.).weak());
         } else {
             let shown = model
@@ -891,12 +925,18 @@ impl Atelier {
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     // Every provider's models, as many as the person's Pi has: a search narrows.
-                    let mut search = String::new();
+                    let mut search = ui.data(|data| {
+                        data.get_temp::<String>(egui::Id::new("acp.model.search"))
+                            .unwrap_or_default()
+                    });
                     ui.add(
                         egui::TextEdit::singleline(&mut search)
                             .desired_width(f32::INFINITY)
                             .hint_text(i18n::tr(lang, "Search…")),
                     );
+                    ui.data_mut(|data| {
+                        data.insert_temp(egui::Id::new("acp.model.search"), search.clone())
+                    });
                     let needle = search.trim().to_lowercase();
                     for (value, name) in &models {
                         if !needle.is_empty()
@@ -1127,6 +1167,19 @@ mod tests {
         );
         chat.meta = Value::Null;
         assert_eq!((chat.model(), chat.thinking()), (None, None));
+        // What the agent offered at Ready is what the header's menus pick from.
+        chat.config = vec![acp::ConfigOption {
+            id: "model".into(),
+            name: "Model".into(),
+            current: Some("zai/glm-5.4".into()),
+            choices: vec![
+                ("zai/glm-5.4".into(), "GLM-5.4".into()),
+                ("zai/glm-5.3".into(), "GLM-5.3".into()),
+            ],
+        }];
+        let (models, current) = chat.choices("model");
+        assert_eq!((models.len(), current.as_deref()), (2, Some("zai/glm-5.4")));
+        assert_eq!(chat.choices("thinkingLevel"), (Vec::new(), None));
     }
 
     #[test]

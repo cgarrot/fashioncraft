@@ -3,11 +3,15 @@
 # Portable launcher: node and pi are resolved at run time (a desktop app does not read your shell's PATH).
 export FASHIONCRAFT_ACP_PROFILE="${FASHIONCRAFT_ACP_PROFILE:-fashioncraft}"
 if [ -z "$FASHIONCRAFT_ACP_DIR" ]; then
-  case "$(uname -s)" in
-    Darwin) FASHIONCRAFT_ACP_DIR="$HOME/Library/Application Support/FashionCraft/pi-agent" ;;
-    MINGW*|MSYS*|CYGWIN*) FASHIONCRAFT_ACP_DIR="${LOCALAPPDATA:-$HOME/AppData/Local}/FashionCraft/pi-agent" ;;
-    *) FASHIONCRAFT_ACP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fashioncraft/pi-agent" ;;
-  esac
+  if [ -n "$FASHIONCRAFT_DATA_DIR" ]; then
+    FASHIONCRAFT_ACP_DIR="$FASHIONCRAFT_DATA_DIR/session/pi-agent"
+  else
+    case "$(uname -s)" in
+      Darwin) FASHIONCRAFT_ACP_DIR="$HOME/Library/Application Support/FashionCraft/session/pi-agent" ;;
+      MINGW*|MSYS*|CYGWIN*) FASHIONCRAFT_ACP_DIR="${LOCALAPPDATA:-$HOME/AppData/Local}/FashionCraft/session/pi-agent" ;;
+      *) FASHIONCRAFT_ACP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fashioncraft/session/pi-agent" ;;
+    esac
+  fi
 fi
 export FASHIONCRAFT_ACP_DIR
 for d in "$HOME/.nvm/versions/node"/*/bin /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin" "$HOME/.volta/bin" "$HOME/.bun/bin"; do

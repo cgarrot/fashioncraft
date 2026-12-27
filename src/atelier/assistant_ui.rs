@@ -1928,7 +1928,7 @@ impl Atelier {
         if provider.is_agent() {
             // The agent brings its own model and login: there is nothing to type here.
             settings_row(ui, tr("Found"), |ui| {
-                let found = match fashioncraft::acp_process::programs() {
+                let found = match fashioncraft::acp_process::programs_cached() {
                     Ok(programs) => format!(
                         "Pi {} · Node {} · {}",
                         programs.pi.display(),
@@ -3175,7 +3175,7 @@ impl Atelier {
                             if let Some(worker) = &self.assistant.worker {
                                 worker.stop.store(true, Ordering::Relaxed);
                             }
-                            self.acp_stop();
+                            self.acp_stop(ctx);
                             self.assistant.queued = Some(
                                 tr("Do it the simpler way: start from the drafted garment, \
                                     simulate it and show it to me; we add the details after.")
@@ -3362,7 +3362,7 @@ impl Atelier {
                                             if let Some(worker) = &self.assistant.worker {
                                                 worker.stop.store(true, Ordering::Relaxed);
                                             }
-                                            self.acp_stop();
+                                            self.acp_stop(ctx);
                                             self.assistant_answer_asked(Answer::Refused);
                                             self.assistant.queued = Some(next);
                                             self.assistant.input.clear();
@@ -3376,7 +3376,7 @@ impl Atelier {
                                             if let Some(worker) = &self.assistant.worker {
                                                 worker.stop.store(true, Ordering::Relaxed);
                                             }
-                                            self.acp_stop();
+                                            self.acp_stop(ctx);
                                         }
                                         // Enter keeps the message for when this turn ends.
                                         let next = self.assistant.input.trim().to_owned();

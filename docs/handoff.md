@@ -26,16 +26,25 @@ written by another thread (`feature/pi-agent-chat-endpoint-cli`, `8552b78`, merg
     returned. The window often answers before the agent's word of the call has opened the card
     (two ways, a frame or two apart): such a result waits for the card and fills it as it opens;
     the agent's own update then finds the card closed.
-- **Measured** (release build, an isolated `FASHIONCRAFT_DATA_DIR`, the external agents' switch
-  off, a picture attached and the development hook's message): no `agent-connection.json` and an
-  `agent-chat-token`; `scene_summary`, `draft_garment`, `simulate` and `check_garment {details,
-  view: front}` all ran through the chat's connection (`error: false`), `check_garment`'s card
-  got its picture (`pictures: 1`), the attached picture was read ("two loose panels in another
-  app"), `save_project` asked first (`asks_first`), the header read `zai/glm-5.4 · high`; no
-  panic. Tests: `tests/agent.rs` 13, `tests/headless_cli_and_photo_bench.rs` 17, the CLI's 2, the
-  panel's gate decision (`gate_decision`: free, ask-first by default and bypassed by Always in
-  this project or an evaluation, Never refused), `cargo fmt --check` clean (the drift the review
-  found in the 2a files under rustfmt 1.95 is formatted here too).
+- **Measured** (release build with the development hook temporarily compiled in, an isolated
+  `FASHIONCRAFT_DATA_DIR`, the external agents' switch off, a picture attached, and the hook's
+  message ending in "save the project as smoke-test"; one conversation log,
+  `conversation-1798401792.jsonl`, 846 lines): no `agent-connection.json`, an `agent-chat-token`
+  in 0600; the session ready with `zai/glm-5.4`, reasoning `high`, 668 models and 3 reasoning
+  levels offered (what the header's menus pick from); the attached picture read ("another app's
+  board with two sleeve-like panels"); `plan` (three times), `scene_summary`, `draft_garment
+  {tshirt}`, `simulate` and `check_garment {details, view: front}` all answered through the
+  chat's connection (`error: false`), the check's card with its picture (`pictures: 1`);
+  `save_project` asked first (`asks_first`) and waited; no panic while the window was closed on
+  it 150 s in. Tests: `tests/agent.rs` 13, `tests/headless_cli_and_photo_bench.rs` 17, the CLI's
+  2, the panel's 68 (the gate decision — free, ask-first by default and bypassed by Always in
+  this project or an evaluation, Never refused — and the hub's `wait_for`: a step waiting for the
+  person is not the call's time, a step past the limit is told so, a job never taken is
+  abandoned), `cargo fmt --check` clean (the drift the review found in the 2a files under
+  rustfmt 1.95 is formatted here too). A second review of this phase (four blockers: the
+  settings dropped at Ready so the menus never filled, a failed start that no longer freed the
+  panel, the hub's loop that mirrored an external call and dropped a job that ran over frames,
+  a search box recreated each frame) had them fixed before this measure.
 - **Known limits:** the gate knows a tool by its name: two calls of the same tool in flight at
   once share the latest open card of that name. A card that waits for the person holds the
   window's queue (one job at a time, as before), so an external agent's call waits behind it.

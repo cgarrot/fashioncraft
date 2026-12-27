@@ -57,7 +57,17 @@ impl Job {
 /// `CALL_LIMIT` in all. A step that waits for the person's answer takes what time it takes:
 /// only the work after the answer is counted.
 pub(super) fn wait_for(state: &AtomicU8, answer: &mpsc::Receiver<ToolResult>) -> ToolResult {
-    match answer.recv_timeout(PICKUP_LIMIT) {
+    wait_for_within(state, answer, PICKUP_LIMIT, CALL_LIMIT)
+}
+
+/// [`wait_for`] with its two durations, for the tests.
+fn wait_for_within(
+    state: &AtomicU8,
+    answer: &mpsc::Receiver<ToolResult>,
+    pickup: Duration,
+    call: Duration,
+) -> ToolResult {
+    match answer.recv_timeout(pickup) {
         Ok(result) => return result,
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             return ToolResult::error("FashionCraft is closing");
@@ -75,17 +85,18 @@ pub(super) fn wait_for(state: &AtomicU8, answer: &mpsc::Receiver<ToolResult>) ->
     }
     let mut counted = Duration::ZERO;
     loop {
-        match answer.recv_timeout(Duration::from_secs(1)) {
+        match answer.recv_timeout(Duration::from_millis(50)) {
             Ok(result) => return result,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return ToolResult::error("FashionCraft is closing");
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if state.load(Ordering::Acquire) == WAITING {
+                    // The person's time is not the call's.
                     continue;
                 }
-                counted += Duration::from_secs(1);
-                if counted >= CALL_LIMIT.saturating_sub(PICKUP_LIMIT) {
+                counted += Duration::from_millis(50);
+                if counted >= call.saturating_sub(pickup) {
                     return ToolResult::error("FashionCraft did not finish in time");
                 }
             }
@@ -220,13 +231,20 @@ impl AgentHub {
             version: env!("CARGO_PKG_VERSION").into(),
         };
         // The same record as the external agents', under its own name and for its owner only.
-        connection.write_to(&self.output, CHAT_CONNECTION_FILE)?;
         let stop = Arc::new(AtomicBool::new(false));
         let (flag, sender, ctx) = (stop.clone(), self.sender.clone(), ctx.clone());
         let thread = std::thread::Builder::new()
             .name("agent-chat-server".into())
-            .spawn(move || accept(listener, &token, &flag, &sender, &ctx, true))
-            .map_err(|e| e.to_string())?;
+            .spawn(move || accept(listener, &token, &flag, &sender, &ctx, true));
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(e) => {
+                // No thread to answer: nothing is left for the agent's CLI to find.
+                let _ = Connection::remove_named(&self.output, CHAT_CONNECTION_FILE);
+                return Err(e.to_string());
+            }
+        };
+        connection.write_to(&self.output, CHAT_CONNECTION_FILE)?;
         self.chat = Some(Server {
             port,
             stop,
@@ -408,7 +426,15 @@ impl Atelier {
                 }
             }
         }
-        while let Some(job) = self.agent.next_job() {
+        // One job at a time, and at most a few a frame: a queue of refused steps must not hold
+        // the frame, and a job that runs over later frames stops the queue until it is done.
+        for _ in 0..8 {
+            if self.agent.running.is_some() {
+                break;
+            }
+            let Some(job) = self.agent.next_job() else {
+                break;
+            };
             // Canonical English template translated at render time by `i18n::status`
             // (including known source/tool names such as `Assistant` and `screenshot`).
             self.status = format!("AI agent ({}): {}", job.from, job.name);
@@ -429,7 +455,14 @@ impl Atelier {
                 }
             }
             match self.begin_tool(ctx, &job.name, &job.arguments) {
-                Ok(result) => self.finish_chat_job(job, result, ctx),
+                Ok(result) => {
+                    // Only the Assistant's agent's steps reach its cards.
+                    if job.chat {
+                        self.finish_chat_job(job, result, ctx);
+                    } else {
+                        let _ = job.reply.send(result);
+                    }
+                }
                 Err(pending) => {
                     self.agent.running = Some((job, pending));
                 }
@@ -443,5 +476,87 @@ impl Atelier {
     fn finish_chat_job(&mut self, job: Job, result: ToolResult, ctx: &egui::Context) {
         self.acp_mirror(ctx, &job.name, result.clone());
         let _ = job.reply.send(result);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A step that waits for the person is not timed out: the call's limit counts the work
+    /// after the answer, not the wait.
+    #[test]
+    fn a_step_waiting_for_the_person_is_not_the_calls_time() {
+        let (send, answer) = mpsc::channel();
+        let state = Arc::new(AtomicU8::new(STARTED));
+        let waiter = {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                wait_for_within(
+                    &state,
+                    &answer,
+                    Duration::from_millis(20),
+                    Duration::from_millis(300),
+                )
+            })
+        };
+        state.store(WAITING, Ordering::Release);
+        // Far past the call's limit: still waiting, nothing answered.
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            !waiter.is_finished(),
+            "the wait for the person has no limit of the call's"
+        );
+        state.store(STARTED, Ordering::Release);
+        send.send(ToolResult::text("allowed, then done")).unwrap();
+        assert_eq!(waiter.join().unwrap().joined_text(), "allowed, then done");
+    }
+
+    /// Without that state, a call that takes longer than its limit is told so.
+    #[test]
+    fn a_step_past_the_call_limit_is_told_so() {
+        let (_keep, answer) = mpsc::channel();
+        let state = AtomicU8::new(STARTED);
+        let started = Instant::now();
+        let result = wait_for_within(
+            &state,
+            &answer,
+            Duration::from_millis(20),
+            Duration::from_millis(200),
+        );
+        assert!(result.is_error);
+        assert!(
+            result.joined_text().contains("did not finish in time"),
+            "{}",
+            result.joined_text()
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(180),
+            "the limit was given"
+        );
+    }
+
+    /// A job nobody picked up in time is abandoned, not run later.
+    #[test]
+    fn a_job_the_window_never_took_is_abandoned() {
+        let (_keep, answer) = mpsc::channel();
+        let state = AtomicU8::new(QUEUED);
+        let result = wait_for_within(
+            &state,
+            &answer,
+            Duration::from_millis(20),
+            Duration::from_millis(100),
+        );
+        assert!(result.is_error);
+        assert!(
+            result.joined_text().contains("FashionCraft is busy"),
+            "{}",
+            result.joined_text()
+        );
+        assert_eq!(
+            state.load(Ordering::Acquire),
+            ABANDONED,
+            "the window will not run it late"
+        );
     }
 }
