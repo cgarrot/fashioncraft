@@ -1,0 +1,21 @@
+{
+  "name": "fashioncraft-agent-pi",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pi as an ACP agent for FashionCraft's Assistant panel: the ACP adapter, its Pi bridge extension (FashionCraft's MCP server, read_text) and the garment workflow instructions.",
+  "keywords": [
+    "pi-package",
+    "fashioncraft",
+    "acp",
+    "garment"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "pi": {
+    "extensions": [
+      "./acp/fashioncraft-acp-bridge.ts"
+    ]
+  }
+}
