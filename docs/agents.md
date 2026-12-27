@@ -27,6 +27,7 @@ its header. **Connection** sets it up:
 | Gemini (Google) | The model name, as Google lists it | Google's OpenAI-compatible address | A Gemini API key, or `GEMINI_API_KEY` |
 | Gemini (Gemini CLI) | Leave blank for the Gemini CLI default, or enter a model | Detected on this computer | Your Gemini CLI login |
 | Antigravity (Google CLI) | Leave blank for the Antigravity default, or enter a model | Detected on this computer | Your Antigravity CLI (`agy`) login |
+| Pi (agent, ACP) | The agent's own model (nothing to type) | Detected on this computer | Your Pi login |
 | Local model | The name your server shows, for example `ollama list` | `http://localhost:11434/v1` (Ollama); LM Studio uses `http://localhost:1234/v1` | None |
 
 Leave the address empty to use the one shown. Any service with OpenAI's chat-completions API works
@@ -78,6 +79,19 @@ a list of objects, shows its fields (`side: array of {from_cm?: number, piece: s
 Antigravity's usual reasoning effort and the steps after it `--effort medium`; a small request
 asks for low, as with the other CLIs.
 
+**Pi as an agent (ACP).** Select **Pi (agent, ACP)** under Connection: the Assistant talks to
+your own Pi through FashionCraft's adapter (`agent-pi/`), and Pi works on the project with
+FashionCraft's tools, as the other connections do, but keeps the conversation itself. It needs
+Node 22 or newer and Pi (`npm install -g @earendil-works/pi-coding-agent`) with a model you are
+signed in to; the settings page says what it found. Pi runs with its own folder under
+FashionCraft's session folder (its logins copied there by `node agent-pi/bin/install.mjs`), with
+FashionCraft's tools alone and none of your Pi's extensions, so nothing of your Pi changes. Its
+model and reasoning level are Pi's; the header shows the model that answers. Until the chat has
+an endpoint of its own, **Settings › AI agents › Let AI agents use FashionCraft** must be on:
+the agent's tools reach the window through it. What the agent says streams as it writes; its
+reasoning shows dim; each tool call is a card you can open; **Stop** cancels the message and
+ends Pi if it does not answer. New chat ends Pi; the next message starts it again.
+
 **Using it.** **Assistant** in the main toolbar (or the right-hand dock rail, [dock layout](ux-dock.md)) opens and closes it as a pinned drawer panel, rail flyout or floating window; while it is folded, a fuchsia
 dot on the button's vicuña means it is thinking or working and an amber one that it waits for you.
 
@@ -105,7 +119,7 @@ the model so with your next message. With pieces selected, the message box shows
 …**: the message is about them, and × takes them off until the selection changes. While it works,
 the step in progress shows its time (a simulation, how far it got of its seconds), and what you
 write then waits above the box and goes when the turn ends (× takes it back to change it).
-**Stop** ends the turn after the current step. Paste a picture or files with Cmd+V (Ctrl+V on Windows and
+**Stop** ends the turn after the current step (with Pi as an agent: the message is cancelled at once, or the agent is ended after 8 s without an answer). Paste a picture or files with Cmd+V (Ctrl+V on Windows and
 Linux) while the Assistant is open, wherever the focus is.
 
 **A new chat** says what the project holds and offers requests that fit it (a garment to go with
