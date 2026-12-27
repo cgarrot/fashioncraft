@@ -472,7 +472,9 @@ class PiSession {
     const env = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (k.startsWith("PI_") && k !== "PI_OFFLINE") continue;
-      if (k.startsWith("FASHIONCRAFT_") && !k.startsWith("FASHIONCRAFT_ACP_")) continue;
+      // FASHIONCRAFT_DATA_DIR stays: `fashioncraft-cli mcp`, started by Pi, finds the window's
+      // connection file through it, as the window does (an isolated session folder in tests).
+      if (k.startsWith("FASHIONCRAFT_") && !k.startsWith("FASHIONCRAFT_ACP_") && k !== "FASHIONCRAFT_DATA_DIR") continue;
       env[k] = v;
     }
     if (PROFILE === "fashioncraft") env.PI_CODING_AGENT_DIR = DIR;

@@ -41,12 +41,27 @@ file-format change.
   Spanish, Chinese and Portuguese; `chinese.rs` and `portuguese.rs` regenerated). Clippy reports
   nothing in the files touched; the five lints in untouched files (`authoring.rs`, `assistant.rs`,
   `avatar_rig.rs`, `garment_spec.rs`) remain.
-- **Known limits:** not yet seen in a window. The development hook `FASHIONCRAFT_ASSISTANT_SEND`
-  opens the Assistant and trips an egui debug assertion (`assistant.input` is registered in the
+- **Seen in a window** (release build, an isolated `FASHIONCRAFT_DATA_DIR`, the person's Pi
+  logins and default model copied into the adapter's folder, the development hook's message
+  "Draft a t-shirt for this avatar, simulate it, check the seams and show me a picture."): the
+  session opened in 0.5 s (`initialize`, `session/new`, Pi started, the message), the agent
+  `zai/glm-5.4` streamed its reasoning and its text, ran `scene_summary`, `draft_garment
+  {tshirt}`, `simulate`, `check_garment {details, view: front}`, `piece_detail` twice and
+  `move_points` (it had found the kimono-sleeve underarm strain and was lowering the corners
+  together on front and back when the window was closed after 170 s); every tool ran in the
+  window through MCP; no panic. Two runs before it taught two fixes: the isolated Pi took the
+  first provider of the copied logins (`anthropic`) and failed its refresh (the turn ended
+  cleanly with that error) — `install.mjs` now copies the person's default provider and model
+  into the isolated `settings.json`, never their packages; and the adapter removed
+  `FASHIONCRAFT_DATA_DIR` from Pi's environment, so its `fashioncraft-cli mcp` looked for the
+  window's connection file in the real session folder — it is kept now.
+- **Known limits:** the development hook `FASHIONCRAFT_ASSISTANT_SEND` opens the Assistant and
+  trips an egui debug assertion in a debug build (`assistant.input` is registered in the
   background layer and in the dock's flyout in one frame): observed identically on `main` before
   this branch with the API stand-in, so it is the hook's and a debug build's, not the agent's;
-  the documented flows run a release binary. The first live check needs one. A turn of the
-  agent's blocks the other providers until it ends (one conversation at a time, as before).
+  the hook is compiled out of release builds, and the live check above used a release build
+  with it temporarily compiled in (nothing of that in the branch). A turn of the agent's blocks
+  the other providers until it ends (one conversation at a time, as before).
   Pictures a tool returns show as `[image]` in the card until the hub mirrors the window's own
   result (Phase 3); permission cards do not apply to the agent's calls yet (Phase 3); no resume
   of a project's conversation (Phase 5); no model or reasoning menus (Phase 4; the header shows

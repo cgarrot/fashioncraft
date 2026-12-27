@@ -78,6 +78,9 @@ test("install.mjs writes a launcher with node and pi and copies only the logins 
   fs.mkdirSync(userAgent, { recursive: true });
   fs.writeFileSync(path.join(userAgent, "models.json"), "{\"providers\":{}}");
   fs.writeFileSync(path.join(userAgent, "auth.json"), "{\"secret\":\"not-a-real-token\"}");
+  fs.writeFileSync(path.join(userAgent, "settings.json"), JSON.stringify({
+    defaultProvider: "zai", defaultModel: "glm-x", packages: ["npm:pi-mesh-extension"],
+  }));
   const dir = path.join(root, "agent dir");
   const bin = path.join(root, "bin");
   const proc = spawn(process.execPath, [INSTALL, "--dir", dir, "--bin", bin], { env: { ...process.env, HOME: home }, stdio: ["ignore", "pipe", "pipe"] });
@@ -90,6 +93,10 @@ test("install.mjs writes a launcher with node and pi and copies only the logins 
   assert.ok(!fs.existsSync(path.join(dir, "models-store.json")));
   assert.equal(fs.statSync(path.join(dir, "auth.json")).mode & 0o777, 0o600);
   assert.equal(fs.statSync(path.join(dir, "models.json")).mode & 0o777, 0o600);
+  // The default model goes along; the packages never do.
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")), { defaultProvider: "zai", defaultModel: "glm-x" });
+  assert.equal(fs.statSync(path.join(dir, "settings.json")).mode & 0o777, 0o600);
+  assert.match(stdout, /settings\.json \(default model\)/);
   const launcher = path.join(bin, "fashioncraft-acp");
   const script = fs.readFileSync(launcher, "utf8");
   assert.ok(script.startsWith("#!/bin/sh\n"));

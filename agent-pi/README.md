@@ -34,8 +34,9 @@ pi paths found now — a desktop app does not read your shell's PATH — and pre
 Pi agent dir (by default `~/Library/Application Support/FashionCraft/pi-agent` on macOS,
 `%LOCALAPPDATA%\FashionCraft\pi-agent` on Windows, `~/.local/share/fashioncraft/pi-agent` on
 Linux): it copies `models.json`, `models-store.json` and `auth.json` from `~/.pi/agent` with mode
-`0600`, when present. Options: `--dir <path>`, `--bin <path>`, `--profile <name>`, `--generic`
-(portable launcher that resolves node and pi at run time; the committed `bin/fashioncraft-acp` is
+`0600`, when present, and writes the isolated `settings.json` with the default provider and model
+of your own Pi's settings (never your packages), so the agent answers with the model you use. Options: `--dir <path>`, `--bin <path>`, `--profile <name>`,
+`--generic` (portable launcher that resolves node and pi at run time; the committed `bin/fashioncraft-acp` is
 that generic launcher), `--no-logins`.
 
 When the app starts the adapter itself it passes its session folder in

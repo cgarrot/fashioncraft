@@ -84,7 +84,7 @@ your own Pi through FashionCraft's adapter (`agent-pi/`), and Pi works on the pr
 FashionCraft's tools, as the other connections do, but keeps the conversation itself. It needs
 Node 22 or newer and Pi (`npm install -g @earendil-works/pi-coding-agent`) with a model you are
 signed in to; the settings page says what it found. Pi runs with its own folder under
-FashionCraft's session folder (its logins copied there by `node agent-pi/bin/install.mjs`), with
+FashionCraft's session folder (its logins and your default model copied there by `node agent-pi/bin/install.mjs`), with
 FashionCraft's tools alone and none of your Pi's extensions, so nothing of your Pi changes. Its
 model and reasoning level are Pi's; the header shows the model that answers. Until the chat has
 an endpoint of its own, **Settings › AI agents › Let AI agents use FashionCraft** must be on:

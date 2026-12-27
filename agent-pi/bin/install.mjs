@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // install.mjs — writes the launcher for FashionCraft's Pi ACP agent and sets up the isolated Pi
-// agent dir (copies models.json, models-store.json and auth.json from ~/.pi/agent, mode 0600).
+// agent dir (copies models.json, models-store.json and auth.json from ~/.pi/agent and the default
+// model of its settings.json, mode 0600; never its packages or extensions).
 //
 //   node agent-pi/bin/install.mjs [--dir <agent dir>] [--bin <launcher dir>] [--profile <name>]
 //                                 [--generic] [--no-logins]
@@ -150,6 +151,18 @@ export function install(options = {}) {
         copied.push(name);
       } catch { /* not present */ }
     }
+    // The person's default model goes along, and nothing else of their settings (never their
+    // packages or extensions): without it Pi answers with the first provider it holds a login
+    // for, which may not be the one they use.
+    try {
+      const theirs = JSON.parse(fs.readFileSync(path.join(home, ".pi", "agent", "settings.json"), "utf8"));
+      if (typeof theirs.defaultProvider === "string" && theirs.defaultProvider && typeof theirs.defaultModel === "string" && theirs.defaultModel) {
+        const dst = path.join(agentDir, "settings.json");
+        fs.writeFileSync(dst, JSON.stringify({ defaultProvider: theirs.defaultProvider, defaultModel: theirs.defaultModel }, null, 1) + "\n", { mode: 0o600 });
+        fs.chmodSync(dst, 0o600);
+        copied.push("settings.json (default model)");
+      }
+    } catch { /* no settings, or no default to take */ }
   }
   fs.mkdirSync(binDir, { recursive: true });
   const scriptPath = path.join(binDir, "fashioncraft-acp");
