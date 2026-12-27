@@ -371,3 +371,216 @@ fn agent_piece_edit_rename_dispatches_rename_panel_preserving_physics() {
         &edit.template
     ));
 }
+
+/// A fake window on loopback for the two connection files: answers each call with `<tool> ok`
+/// when the token matches, else with the window's refusal, and records the tokens it was sent.
+struct FakeLoopback {
+    port: u16,
+    tokens: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FakeLoopback {
+    fn start(token: &str) -> Self {
+        use std::io::{BufRead, BufReader, Write};
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        };
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let expected = Arc::new(Mutex::new(token.to_owned()));
+        let tokens = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (expected2, tokens2, stop2) = (expected, tokens.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            while !stop2.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let mut line = String::new();
+                        let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
+                        let Ok(request) =
+                            serde_json::from_str::<fashioncraft::agent::LinkRequest>(&line)
+                        else {
+                            continue;
+                        };
+                        tokens2.lock().unwrap().push(request.token.clone());
+                        let result = if same_token(&request.token, &expected2.lock().unwrap()) {
+                            ToolResult::text(format!("{} ok", request.name))
+                        } else {
+                            ToolResult::error("Wrong token: restart the MCP server or FashionCraft")
+                        };
+                        let answer = serde_json::to_string(&fashioncraft::agent::LinkResponse {
+                            id: request.id,
+                            result,
+                        })
+                        .unwrap();
+                        let mut writer = stream;
+                        let _ = writer.write_all(answer.as_bytes());
+                        let _ = writer.write_all(b"\n");
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(5))
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            port,
+            tokens,
+            stop,
+            thread: Some(thread),
+        }
+    }
+    fn tokens(&self) -> Vec<String> {
+        self.tokens.lock().unwrap().clone()
+    }
+}
+
+impl Drop for FakeLoopback {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn connection_to(port: u16, token: &str) -> Connection {
+    Connection {
+        port,
+        token: token.to_owned(),
+        pid: 7,
+        version: "0.1.0".into(),
+    }
+}
+
+#[test]
+fn the_chat_connection_file_is_read_by_chat_links_only() {
+    use fashioncraft::agent::{CHAT_CONNECTION_FILE, WindowLink};
+    let dir = tempfile::tempdir().unwrap();
+    let token = fashioncraft::agent::new_token();
+    let window = FakeLoopback::start(&token);
+    connection_to(window.port, &token)
+        .write_to(dir.path(), CHAT_CONNECTION_FILE)
+        .unwrap();
+
+    // The external agents' link does not see the chat's file, and nothing is sent.
+    let mut external = WindowLink::new(dir.path().to_path_buf());
+    let refused = external.call("scene_summary", &json!({}));
+    assert!(refused.is_error, "{}", refused.joined_text());
+    assert!(
+        refused.joined_text().contains("AI agents"),
+        "{}",
+        refused.joined_text()
+    );
+    assert!(window.tokens().is_empty());
+
+    // The chat link reaches the chat's endpoint with the file's token.
+    let mut chat = WindowLink::chat(dir.path().to_path_buf());
+    let result = chat.call("scene_summary", &json!({}));
+    assert!(!result.is_error, "{}", result.joined_text());
+    assert_eq!(result.joined_text(), "scene_summary ok");
+    assert_eq!(window.tokens(), vec![token.clone()]);
+
+    // The file is read before every call: a restarted window (new token and port) answers too.
+    let restarted = fashioncraft::agent::new_token();
+    let window = {
+        let second = FakeLoopback::start(&restarted);
+        connection_to(second.port, &restarted)
+            .write_to(dir.path(), CHAT_CONNECTION_FILE)
+            .unwrap();
+        second
+    };
+    let result = chat.call("piece_detail", &json!({}));
+    assert_eq!(result.joined_text(), "piece_detail ok");
+    assert_eq!(window.tokens(), vec![restarted.clone()]);
+
+    // A stale token (the file names one the window no longer accepts) gets the window's refusal.
+    let stale = "0".repeat(32);
+    connection_to(window.port, &stale)
+        .write_to(dir.path(), CHAT_CONNECTION_FILE)
+        .unwrap();
+    let wrong = chat.call("scene_summary", &json!({}));
+    assert!(wrong.is_error);
+    assert!(
+        wrong.joined_text().contains("Wrong token"),
+        "{}",
+        wrong.joined_text()
+    );
+    assert_eq!(window.tokens().last().unwrap(), &stale);
+
+    // Without the chat's file, the message says what to connect (not "AI agents are off").
+    fashioncraft::agent::Connection::remove_named(dir.path(), CHAT_CONNECTION_FILE);
+    let gone = chat.call("scene_summary", &json!({}));
+    assert!(gone.is_error);
+    let text = gone.joined_text();
+    assert!(text.contains("Assistant has no agent connected"), "{text}");
+    assert!(text.contains("Connect Pi (agent, ACP)"), "{text}");
+    assert!(!text.contains("AI agents are off"), "{text}");
+}
+
+#[test]
+fn the_external_connection_file_is_read_by_external_links_only() {
+    use fashioncraft::agent::WindowLink;
+    let dir = tempfile::tempdir().unwrap();
+    let token = fashioncraft::agent::new_token();
+    let window = FakeLoopback::start(&token);
+    connection_to(window.port, &token)
+        .write(dir.path())
+        .unwrap();
+
+    let mut external = WindowLink::new(dir.path().to_path_buf());
+    let result = external.call("scene_summary", &json!({}));
+    assert!(!result.is_error, "{}", result.joined_text());
+    assert_eq!(result.joined_text(), "scene_summary ok");
+
+    let mut chat = WindowLink::chat(dir.path().to_path_buf());
+    let refused = chat.call("scene_summary", &json!({}));
+    assert!(refused.is_error);
+    assert!(
+        refused
+            .joined_text()
+            .contains("Assistant has no agent connected"),
+        "{}",
+        refused.joined_text()
+    );
+    assert_eq!(window.tokens(), vec![token]);
+}
+
+#[test]
+fn the_chat_connection_file_round_trips_and_is_private() {
+    use fashioncraft::agent::{CHAT_CONNECTION_FILE, Connection};
+    let dir = tempfile::tempdir().unwrap();
+    let connection = connection_to(4243, &fashioncraft::agent::new_token());
+    connection
+        .write_to(dir.path(), CHAT_CONNECTION_FILE)
+        .unwrap();
+    assert_eq!(
+        Connection::read_from(dir.path(), CHAT_CONNECTION_FILE),
+        Some(connection.clone())
+    );
+    assert_eq!(
+        Connection::read(dir.path()),
+        None,
+        "the external read does not see the chat's file"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.path().join(CHAT_CONNECTION_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+    }
+    Connection::remove_named(dir.path(), CHAT_CONNECTION_FILE);
+    assert_eq!(
+        Connection::read_from(dir.path(), CHAT_CONNECTION_FILE),
+        None
+    );
+    assert!(!dir.path().join(CHAT_CONNECTION_FILE).exists());
+}

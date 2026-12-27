@@ -3,8 +3,10 @@
 //! `fashioncraft-cli mcp` serves the Model Context Protocol over stdin and stdout, the way
 //! desktop MCP clients start a local server (and the way ArtCraft's `craft-ai-mcp` gateway starts
 //! every Craft app's `<app>-cli mcp`). Its tools work in the open FashionCraft window, while the
-//! person allows it in Settings › AI agents; see `fashioncraft::agent`. With `--headless` they
-//! work on a project held by the CLI itself, on the CPU, with no window
+//! person allows it in Settings › AI agents; see `fashioncraft::agent`. With `--chat` they are
+//! the Assistant panel's own agent's tools instead: the CLI reads the chat endpoint's file
+//! (`agent-chat-token`) in the session folder, not the external agents' one. With `--headless`
+//! they work on a project held by the CLI itself, on the CPU, with no window
 //! (`fashioncraft::agent_headless`).
 //!
 //! `fashioncraft-cli photo-bench` scores how `garment_spec` is read off the pictures of
@@ -21,9 +23,12 @@ const HELP: &str = "\
 fashioncraft-cli: FashionCraft for scripts and AI agents
 
 Usage:
-  fashioncraft-cli mcp [--headless] [options]
+  fashioncraft-cli mcp [--headless] [--chat] [options]
       Serve MCP over stdin and stdout. The tools work in the open FashionCraft window, once
-      Settings › AI agents lets them. With --headless they work without a window, on the CPU:
+      Settings › AI agents lets them. With --chat they are the Assistant panel's own agent's
+      tools: the window's chat endpoint (agent-chat-token in the session folder), which works
+      whether or not external agents are allowed. With --headless they work without a window,
+      on the CPU:
         --project <file.json>   open this project (else an empty one on the mannequin)
         --avatar <file.obj>     the avatar of a new project
         --documents <dir>       where save_project and export_garment write
@@ -60,6 +65,9 @@ An MCP client entry, for example in Claude Desktop:
 #[derive(Debug, Default, PartialEq)]
 struct McpArgs {
     headless: bool,
+    /// Serve the Assistant chat's own endpoint (`agent-chat-token`) instead of the external
+    /// agents' one (`agent-connection.json`). Goes to the open window only.
+    chat: bool,
     project: Option<PathBuf>,
     avatar: Option<PathBuf>,
     documents: Option<PathBuf>,
@@ -121,6 +129,7 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             while let Some(arg) = it.next() {
                 match arg.as_str() {
                     "--headless" => a.headless = true,
+                    "--chat" => a.chat = true,
                     "--project" => a.project = Some(value(&mut it, arg)?.into()),
                     "--avatar" => a.avatar = Some(value(&mut it, arg)?.into()),
                     "--documents" => a.documents = Some(value(&mut it, arg)?.into()),
@@ -128,6 +137,11 @@ fn parse(args: &[String]) -> Result<Cli, String> {
                     "--sim-seconds" => a.sim_seconds = Some(seconds(&value(&mut it, arg)?)?),
                     other => return Err(format!("mcp: unknown option '{other}'")),
                 }
+            }
+            if a.headless && a.chat {
+                return Err(
+                    "mcp: --chat goes to the open window; it cannot be used with --headless".into(),
+                );
             }
             if !a.headless
                 && (a.project.is_some()
@@ -231,7 +245,12 @@ fn main() -> ExitCode {
 fn mcp(a: McpArgs) -> ExitCode {
     let stdin = std::io::stdin();
     if !a.headless {
-        let mut link = fashioncraft::agent::WindowLink::new(fashioncraft::agent::session_dir());
+        let dir = fashioncraft::agent::session_dir();
+        let mut link = if a.chat {
+            fashioncraft::agent::WindowLink::chat(dir)
+        } else {
+            fashioncraft::agent::WindowLink::new(dir)
+        };
         fashioncraft::agent::serve_mcp(stdin.lock(), std::io::stdout().lock(), &mut link);
         return ExitCode::SUCCESS;
     }
@@ -606,6 +625,15 @@ mod tests {
         };
         assert!(m.headless && m.project == Some("p.json".into()) && m.attachments.len() == 2);
         assert!(parse(&args(&["mcp", "--project", "p.json"])).is_err());
+        let Ok(Cli::Mcp(chat)) = parse(&args(&["mcp", "--chat"])) else {
+            panic!("mcp --chat");
+        };
+        assert!(chat.chat && !chat.headless);
+        let refused = parse(&args(&["mcp", "--chat", "--headless"])).unwrap_err();
+        assert!(
+            refused.contains("--chat goes to the open window"),
+            "{refused}"
+        );
         let Ok(Cli::PhotoBench(b)) = parse(&args(&[
             "photo-bench",
             "--verify-cases",
