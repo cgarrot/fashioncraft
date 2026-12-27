@@ -449,3 +449,19 @@ test("environment hooks: FASHIONCRAFT_ACP_TOOLS overrides the allowlist; EXTRA_E
   const host = appended.indexOf("HOST-NOTE");
   assert.ok(instructions >= 0 && extraPrompt > instructions && host > extraPrompt, JSON.stringify(appended));
 });
+
+test("systemPrompt tolerates a bare {type, text} content block, plus _meta.systemPrompt.append", { timeout: 15_000 }, async (t) => {
+  const f = fixture(t);
+  const created = await f.call("session/new", {
+    cwd: f.work,
+    systemPrompt: { type: "text", text: "BARE-BLOCK-NOTE" },
+    _meta: { systemPrompt: { append: "META-APPENDED" } },
+  });
+  assert.ok(created.result?.sessionId, JSON.stringify(created));
+  const args = f.readJson("record.args.json");
+  const appended = args.flatMap((a, i) => (args[i - 1] === "--append-system-prompt" ? [a] : []));
+  const host = appended.findIndex((a) => a.includes("BARE-BLOCK-NOTE"));
+  assert.ok(host >= 0, JSON.stringify(appended));
+  assert.ok(appended[host].includes("META-APPENDED"));
+  assert.ok(appended.findIndex((a) => a.endsWith("INSTRUCTIONS.md")) < host, "host prompt still goes last");
+});

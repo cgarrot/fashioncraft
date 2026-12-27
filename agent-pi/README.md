@@ -3,9 +3,8 @@
 Pi as an **ACP agent** (Agent Client Protocol, JSON-RPC 2.0 over stdio) for FashionCraft's
 Assistant panel: the connection **Pi (agent, ACP)**. The app starts this adapter as a child
 process and speaks ACP to it; each chat session is one `pi --mode rpc` process whose tools are
-FashionCraft's own MCP server. Rewritten from the owner's MIT `vibecad` adapter
-(`~/cad-lab/vibecad/acp/`), parametrised for FashionCraft: no lab path, no hard-coded provider or
-key, no swarm.
+FashionCraft's own MCP server. Rewritten from the owner's MIT `vibecad` adapter, parametrised for
+FashionCraft: no lab path, no hard-coded provider or key, no swarm.
 
 The contract both sides honour is §3.2 of `docs/pi-agent-chat-plan.md` (in the repository).
 
@@ -145,8 +144,8 @@ part of `scripts/check-cpu.ps1`.
 
 ## Provenance
 
-Rewritten from the owner's `vibecad` ACP adapter (MIT, `~/cad-lab/vibecad/acp/`: `vibecad-acp.mjs`,
-`pi-rpc.mjs`, `vibecad-acp-bridge.ts`, `INSTRUCTIONS.md`). The behaviour (RPC framing, settle
+Rewritten from the owner's `vibecad` ACP adapter (MIT: `vibecad-acp.mjs`, `pi-rpc.mjs`,
+`vibecad-acp-bridge.ts`, `INSTRUCTIONS.md`). The behaviour (RPC framing, settle
 semantics, replay, peer turns, login wording, redaction) is kept; the app name, the MCP contract
 (`_meta.tool`, `_meta.title`, `_meta.notice`, `_meta.steer`, `kind`), the profiles, the isolated
 dir and the paths are FashionCraft's. MIT, like the repository.

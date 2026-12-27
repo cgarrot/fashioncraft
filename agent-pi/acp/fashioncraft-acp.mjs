@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // fashioncraft-acp — Pi as an ACP agent for FashionCraft's Assistant panel (Pi (agent, ACP)).
-// Rewritten from the owner's MIT vibecad adapter (~/cad-lab/vibecad/acp/vibecad-acp.mjs),
-// parametrised for FashionCraft: no lab path, no hard-coded provider or key.
+// Rewritten from the owner's MIT vibecad adapter, parametrised for FashionCraft: no lab path,
+// no hard-coded provider or key.
 //
 //   node fashioncraft-acp.mjs        (ACP JSON-RPC 2.0 over stdin/stdout, protocol version 1)
 //
@@ -637,13 +637,23 @@ const sessions = new Map();
 const children = new Set();
 const loading = new Set();
 
-/** The host's system prompt: `session/new.systemPrompt` (standard content blocks or a string) and
- * `_meta.systemPrompt.append`; appended last, after INSTRUCTIONS.md. */
+/** One system-prompt content block: a string, or an object carrying `text` (a bare block
+ * `{type: "text", text: "…"}` included). */
+function blockText(block) {
+  if (typeof block === "string") return block;
+  if (block && typeof block === "object") return typeof block.text === "string" ? block.text : "";
+  return "";
+}
+/** The host's system prompt: `session/new.systemPrompt` (a string, the standard `{mode, content}`
+ * with content blocks, or one bare content block) plus `_meta.systemPrompt.append`; appended last,
+ * after INSTRUCTIONS.md. */
 function systemPromptOf(params) {
   const sp = params.systemPrompt;
   let note = "";
   if (typeof sp === "string") note = sp;
-  else if (Array.isArray(sp?.content)) note = sp.content.map((c) => (typeof c === "string" ? c : c?.text || "")).join("\n");
+  else if (Array.isArray(sp?.content)) note = sp.content.map(blockText).join("\n");
+  else if (Array.isArray(sp)) note = sp.map(blockText).join("\n");
+  else if (sp && typeof sp === "object" && typeof sp.text === "string") note = blockText(sp);
   const extra = typeof params._meta?.systemPrompt?.append === "string" ? params._meta.systemPrompt.append : "";
   if (extra) note = note ? `${note}\n${extra}` : extra;
   return note.trim();
