@@ -106,3 +106,6 @@ jobs:
         if: steps.scope.outputs.mode != 'metadata'
       - run: cargo test --locked --features desktop -j 2 -- --test-threads=2
         if: steps.scope.outputs.mode != 'metadata'
+      # The Pi ACP adapter's tests: scripted Pi and scripted ACP agent, no credentials, no window.
+      - run: node --test agent-pi/test/*.test.mjs
+        if: steps.scope.outputs.mode != 'metadata'

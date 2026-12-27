@@ -1,0 +1,18 @@
+#!/bin/sh
+# fashioncraft-acp — launcher for FashionCraft's Pi ACP agent. Written by agent-pi/bin/install.mjs.
+# Portable launcher: node and pi are resolved at run time (a desktop app does not read your shell's PATH).
+export FASHIONCRAFT_ACP_PROFILE="${FASHIONCRAFT_ACP_PROFILE:-fashioncraft}"
+if [ -z "$FASHIONCRAFT_ACP_DIR" ]; then
+  case "$(uname -s)" in
+    Darwin) FASHIONCRAFT_ACP_DIR="$HOME/Library/Application Support/FashionCraft/pi-agent" ;;
+    MINGW*|MSYS*|CYGWIN*) FASHIONCRAFT_ACP_DIR="${LOCALAPPDATA:-$HOME/AppData/Local}/FashionCraft/pi-agent" ;;
+    *) FASHIONCRAFT_ACP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fashioncraft/pi-agent" ;;
+  esac
+fi
+export FASHIONCRAFT_ACP_DIR
+for d in "$HOME/.nvm/versions/node"/*/bin /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin" "$HOME/.volta/bin" "$HOME/.bun/bin"; do
+  [ -d "$d" ] && PATH="$d:$PATH"
+done
+NODE="${FASHIONCRAFT_ACP_NODE:-node}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+exec "$NODE" "$HERE/../acp/fashioncraft-acp.mjs" "$@"
