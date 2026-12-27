@@ -239,6 +239,10 @@ impl Atelier {
         pending: &mut Pending,
     ) -> Option<ToolResult> {
         match pending {
+            // Never given to this function: `agent_hub` answers it from the person's card.
+            Pending::Permission { .. } => Some(ToolResult::error(
+                "A step of the Assistant's agent waits for the person; nothing else runs meanwhile.",
+            )),
             Pending::Base(base) => self.continue_base_tool(ctx, base),
             Pending::Simulate {
                 until,

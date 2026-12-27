@@ -148,7 +148,9 @@ impl AgentProcess {
             // and `taskkill /T` needs none.
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        let child = command.spawn().map_err(|e| format!("Could not start the agent: {e}"))?;
+        let child = command
+            .spawn()
+            .map_err(|e| format!("Could not start the agent: {e}"))?;
         let mut child: Result<Child, String> = Ok(child);
         let stdin = child.as_mut().ok().and_then(|c| c.stdin.take());
         let stdout = child.as_mut().ok().and_then(|c| c.stdout.take());
@@ -174,7 +176,9 @@ impl AgentProcess {
                 let _ = child.kill();
                 let _ = child.wait();
             }
-            return Err(format!("Could not start the agent's reader thread: {error}"));
+            return Err(format!(
+                "Could not start the agent's reader thread: {error}"
+            ));
         }
         // The threads end by themselves when the agent's pipes close; their handles are not kept.
         let child = child.expect("the child was started");
@@ -283,7 +287,10 @@ impl AgentProcess {
 
     /// The last lines the agent wrote on stderr.
     pub fn stderr_tail(&self) -> Vec<String> {
-        self.stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.stderr_tail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Closes the agent's stdin: an ACP agent ends at end of input.
@@ -318,7 +325,9 @@ impl AgentProcess {
     /// Dropping the handle does not stop the ending.
     pub fn begin_stop(mut self) -> std::io::Result<JoinHandle<Exit>> {
         self.close_stdin();
-        std::thread::Builder::new().name("acp-stop".into()).spawn(move || self.finish_stop())
+        std::thread::Builder::new()
+            .name("acp-stop".into())
+            .spawn(move || self.finish_stop())
     }
 
     /// [`AgentProcess::stop`] once the stdin is closed.
@@ -413,7 +422,12 @@ fn usual_folders() -> Vec<PathBuf> {
             .map(|entries| {
                 entries
                     .flatten()
-                    .filter_map(|e| e.path().file_name().and_then(|n| n.to_str()).map(str::to_owned))
+                    .filter_map(|e| {
+                        e.path()
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .map(str::to_owned)
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -428,7 +442,10 @@ fn usual_folders() -> Vec<PathBuf> {
     if let Some(appdata) = std::env::var_os("APPDATA") {
         folders.push(PathBuf::from(appdata).join("npm"));
     }
-    folders.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
+    folders.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ]);
     folders
 }
 
@@ -442,7 +459,11 @@ fn version_key(name: &str) -> Vec<u64> {
 
 /// Finds `name` on `path` (a `PATH` value) and in `folders`, as a program that can be started:
 /// `name`, or on Windows `name.exe` and `name.cmd` (npm's shims).
-pub fn find_program(name: &str, path: Option<&std::ffi::OsStr>, folders: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+pub fn find_program(
+    name: &str,
+    path: Option<&std::ffi::OsStr>,
+    folders: &[std::path::PathBuf],
+) -> Option<std::path::PathBuf> {
     let candidates = |folder: &std::path::Path| -> Vec<std::path::PathBuf> {
         let mut names = vec![std::path::PathBuf::from(name)];
         if cfg!(windows) {
@@ -483,8 +504,14 @@ fn cli_server() -> Option<(std::path::PathBuf, Vec<String>)> {
     if let Some(appimage) = std::env::var_os("APPIMAGE") {
         return Some((appimage.into(), vec!["cli".into()]));
     }
-    let name = if cfg!(windows) { "fashioncraft-cli.exe" } else { "fashioncraft-cli" };
-    let cli = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(name)))?;
+    let name = if cfg!(windows) {
+        "fashioncraft-cli.exe"
+    } else {
+        "fashioncraft-cli"
+    };
+    let cli = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))?;
     cli.is_file().then_some((cli, Vec::new()))
 }
 
@@ -497,7 +524,9 @@ fn adapter() -> Option<std::path::PathBuf> {
             return Some(named);
         }
     }
-    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(ADAPTER)));
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(ADAPTER)));
     // A development run finds the repository's; a released binary does not carry its path.
     let repository = cfg!(debug_assertions)
         .then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(ADAPTER))
@@ -507,7 +536,8 @@ fn adapter() -> Option<std::path::PathBuf> {
 
 /// How long a lookup of the programs stands: the panel asks every frame it is shown.
 const PROGRAMS_TTL: Duration = std::time::Duration::from_secs(5);
-static PROGRAMS: std::sync::Mutex<Option<(Instant, Result<Programs, String>)>> = std::sync::Mutex::new(None);
+static PROGRAMS: std::sync::Mutex<Option<(Instant, Result<Programs, String>)>> =
+    std::sync::Mutex::new(None);
 
 /// [`programs`](programs), looked for again at most every few seconds: the panel asks each frame.
 pub fn programs_cached() -> Result<Programs, String> {
@@ -544,7 +574,13 @@ pub fn programs() -> Result<Programs, String> {
          FashionCraft."
             .to_owned()
     })?;
-    Ok(Programs { node, pi, adapter, cli, cli_args })
+    Ok(Programs {
+        node,
+        pi,
+        adapter,
+        cli,
+        cli_args,
+    })
 }
 
 /// What is missing for the Pi agent, if anything (for the Assistant's connection settings).
@@ -556,7 +592,10 @@ pub fn missing_programs() -> Option<String> {
 /// go into it (never their packages, extensions or settings beyond the default), each only
 /// when it is not there already. Returns what was copied. `user_pi` is the person's own Pi
 /// folder (`~/.pi/agent`).
-pub fn setup_agent_dir(dir: &std::path::Path, user_pi: &std::path::Path) -> Result<Vec<&'static str>, String> {
+pub fn setup_agent_dir(
+    dir: &std::path::Path,
+    user_pi: &std::path::Path,
+) -> Result<Vec<&'static str>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let private = |path: &std::path::Path| {
         #[cfg(unix)]
@@ -573,7 +612,8 @@ pub fn setup_agent_dir(dir: &std::path::Path, user_pi: &std::path::Path) -> Resu
         if to.exists() || !from.is_file() {
             continue;
         }
-        std::fs::copy(&from, &to).map_err(|e| format!("Could not copy {name} into {}: {e}", dir.display()))?;
+        std::fs::copy(&from, &to)
+            .map_err(|e| format!("Could not copy {name} into {}: {e}", dir.display()))?;
         private(&to);
         copied.push(name);
     }
@@ -587,7 +627,11 @@ pub fn setup_agent_dir(dir: &std::path::Path, user_pi: &std::path::Path) -> Resu
         let model = theirs["defaultModel"].as_str().unwrap_or("");
         if !provider.is_empty() && !model.is_empty() {
             let ours = serde_json::json!({"defaultProvider": provider, "defaultModel": model});
-            std::fs::write(&settings, serde_json::to_string_pretty(&ours).unwrap_or_default()).map_err(|e| e.to_string())?;
+            std::fs::write(
+                &settings,
+                serde_json::to_string_pretty(&ours).unwrap_or_default(),
+            )
+            .map_err(|e| e.to_string())?;
             private(&settings);
             copied.push("settings.json (default model)");
         }
@@ -612,7 +656,11 @@ fn thread(name: &str, run: impl FnOnce() + Send + 'static) -> std::io::Result<Jo
 
 /// Reads the agent's stdout to its end: each line under [`MAX_LINE`] is parsed and handed over,
 /// anything else is dropped without a word; then the window is told the stream ended.
-fn read_frames(stdout: ChildStdout, sender: mpsc::Sender<FromAgent>, wake: Arc<dyn Fn() + Send + Sync>) {
+fn read_frames(
+    stdout: ChildStdout,
+    sender: mpsc::Sender<FromAgent>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+) {
     let mut reader = BufReader::new(stdout);
     let mut line: Vec<u8> = Vec::new();
     let mut too_long = false;
@@ -710,7 +758,11 @@ mod tests {
             };
             let mut out = std::io::stdout().lock();
             if let Some(id) = message.get("id") {
-                let _ = writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}}));
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}})
+                );
             }
             if first {
                 first = false;
@@ -732,7 +784,10 @@ mod tests {
 
     /// A scripted agent that neither reads its stdin nor heeds TERM, with a helper of the same
     /// temper: only a KILL for the group ends it.
-    #[expect(clippy::zombie_processes, reason = "the helper is meant to outlive this process: the test ends the group")]
+    #[expect(
+        clippy::zombie_processes,
+        reason = "the helper is meant to outlive this process: the test ends the group"
+    )]
     fn deaf() -> ! {
         let _helper = spawn_helper();
         ignore_term();
@@ -760,7 +815,11 @@ mod tests {
             if let Ok(message) = serde_json::from_str::<Value>(&line)
                 && let Some(id) = message.get("id")
             {
-                let _ = writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}}));
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}})
+                );
                 let _ = out.flush();
             }
         }
@@ -810,9 +869,12 @@ mod tests {
     }
 
     fn spawn(mode: &str, pid_file: &std::path::Path, wakes: Arc<AtomicUsize>) -> AgentProcess {
-        AgentProcess::spawn(agent(mode, pid_file), Arc::new(move || {
-            wakes.fetch_add(1, Ordering::SeqCst);
-        }))
+        AgentProcess::spawn(
+            agent(mode, pid_file),
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
         .unwrap_or_else(|error| panic!("the agent does not start: {error}"))
     }
 
@@ -848,7 +910,10 @@ mod tests {
         true
     }
 
-    fn poll_until(process: &mut AgentProcess, mut done: impl FnMut(&Message) -> bool) -> Vec<Message> {
+    fn poll_until(
+        process: &mut AgentProcess,
+        mut done: impl FnMut(&Message) -> bool,
+    ) -> Vec<Message> {
         let mut got = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
@@ -892,16 +957,27 @@ mod tests {
         process
             .send(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
             .expect("the request goes");
-        let got = poll_until(&mut process, |m| matches!(m, Message::Parsed(Incoming::Text { .. })));
+        let got = poll_until(&mut process, |m| {
+            matches!(m, Message::Parsed(Incoming::Text { .. }))
+        });
         assert_eq!(
             got,
             vec![
-                Message::Parsed(Incoming::Reply { id: 1, result: Ok(json!({"ok": true})) }),
-                Message::Parsed(Incoming::Text { thought: false, text: "hello from the agent".into() }),
+                Message::Parsed(Incoming::Reply {
+                    id: 1,
+                    result: Ok(json!({"ok": true}))
+                }),
+                Message::Parsed(Incoming::Text {
+                    thought: false,
+                    text: "hello from the agent".into()
+                }),
             ],
             "the harness's own lines on stdout are not frames"
         );
-        assert!(wakes.load(Ordering::SeqCst) >= 2, "the window is woken per message");
+        assert!(
+            wakes.load(Ordering::SeqCst) >= 2,
+            "the window is woken per message"
+        );
         let helper = helper_pid(&pid_file);
         assert!(alive(helper));
         assert!(!process.exited());
@@ -939,7 +1015,10 @@ mod tests {
             "both graces were given: {took:?}"
         );
         assert!(gone(agent), "the agent is gone");
-        assert!(gone(helper), "and so is the helper it started: the signal reached the group");
+        assert!(
+            gone(helper),
+            "and so is the helper it started: the signal reached the group"
+        );
     }
 
     #[test]
@@ -947,11 +1026,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("helper.pid");
         let mut process = spawn("noisy", &pid_file, Arc::new(AtomicUsize::new(0)));
-        process.send(&json!({"jsonrpc": "2.0", "id": 4, "method": "ping"})).unwrap();
-        let got = poll_until(&mut process, |m| matches!(m, Message::Parsed(Incoming::Reply { id: 4, .. })));
+        process
+            .send(&json!({"jsonrpc": "2.0", "id": 4, "method": "ping"}))
+            .unwrap();
+        let got = poll_until(&mut process, |m| {
+            matches!(m, Message::Parsed(Incoming::Reply { id: 4, .. }))
+        });
         assert_eq!(
             got,
-            vec![Message::Dropped, Message::Parsed(Incoming::Reply { id: 4, result: Ok(json!({"ok": true})) })],
+            vec![
+                Message::Dropped,
+                Message::Parsed(Incoming::Reply {
+                    id: 4,
+                    result: Ok(json!({"ok": true}))
+                })
+            ],
             "the oversized line counts once, the diagnostic not at all"
         );
         let exit = process.stop();
@@ -967,14 +1056,20 @@ mod tests {
         let agent = process.pid() as i32;
         let started = Instant::now();
         drop(process);
-        assert!(started.elapsed() < Duration::from_secs(2), "drop does not wait for a grace");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "drop does not wait for a grace"
+        );
         assert!(gone(agent) && gone(helper));
     }
 
     #[test]
     fn a_command_that_cannot_start_is_said_not_hidden() {
         let mut command = Command::new("/nonexistent/fashioncraft-acp");
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let error = AgentProcess::spawn(command, Arc::new(|| {}))
             .err()
             .expect("a program that does not exist cannot start");
@@ -986,12 +1081,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dead = dir.path().join("node");
         std::fs::write(&dead, "#!/bin/sh\n").unwrap();
-        assert_eq!(find_program("node", None, &[dir.path().to_path_buf()]), None, "not runnable");
+        assert_eq!(
+            find_program("node", None, &[dir.path().to_path_buf()]),
+            None,
+            "not runnable"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&dead, std::fs::Permissions::from_mode(0o755)).unwrap();
-            assert_eq!(find_program("node", None, &[dir.path().to_path_buf()]), Some(dead));
+            assert_eq!(
+                find_program("node", None, &[dir.path().to_path_buf()]),
+                Some(dead)
+            );
         }
     }
 
@@ -1001,18 +1103,39 @@ mod tests {
         let user_pi = root.path().join("pi").join("agent");
         std::fs::create_dir_all(&user_pi).unwrap();
         std::fs::write(user_pi.join("models.json"), "{\"providers\":{}}").unwrap();
-        std::fs::write(user_pi.join("auth.json"), "{\"secret\":\"not-a-real-token\"}").unwrap();
+        std::fs::write(
+            user_pi.join("auth.json"),
+            "{\"secret\":\"not-a-real-token\"}",
+        )
+        .unwrap();
         std::fs::write(user_pi.join("settings.json"), r#"{"defaultProvider":"zai","defaultModel":"glm-x","packages":["npm:pi-mesh-extension"]}"#).unwrap();
         let dir = root.path().join("session").join("pi-agent");
         let copied = setup_agent_dir(&dir, &user_pi).unwrap();
-        assert_eq!(copied, ["models.json", "auth.json", "settings.json (default model)"], "models-store.json was not there to take");
-        let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
-        assert_eq!(settings, serde_json::json!({"defaultProvider": "zai", "defaultModel": "glm-x"}), "the default, never the packages");
+        assert_eq!(
+            copied,
+            ["models.json", "auth.json", "settings.json (default model)"],
+            "models-store.json was not there to take"
+        );
+        let settings: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            settings,
+            serde_json::json!({"defaultProvider": "zai", "defaultModel": "glm-x"}),
+            "the default, never the packages"
+        );
         assert!(!dir.join("packages.json").exists());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(dir.join("auth.json")).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                std::fs::metadata(dir.join("auth.json"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
         }
         // A second time takes nothing: what is there stays.
         assert!(setup_agent_dir(&dir, &user_pi).unwrap().is_empty());
@@ -1027,13 +1150,35 @@ mod tests {
 
     #[test]
     fn an_exit_is_explained_with_its_signal_or_stderr() {
-        let exit = Exit { success: false, code: None, signal: Some(9), stderr_tail: vec![] };
+        let exit = Exit {
+            success: false,
+            code: None,
+            signal: Some(9),
+            stderr_tail: vec![],
+        };
         assert_eq!(exit.explain(), "The agent ended killed by signal 9.");
-        let exit = Exit { success: false, code: Some(1), signal: None, stderr_tail: vec!["node: bad option".into()] };
-        assert_eq!(exit.explain(), "The agent ended with exit code 1:\nnode: bad option");
-        let exit = Exit { success: true, code: Some(0), signal: None, stderr_tail: vec![] };
+        let exit = Exit {
+            success: false,
+            code: Some(1),
+            signal: None,
+            stderr_tail: vec!["node: bad option".into()],
+        };
+        assert_eq!(
+            exit.explain(),
+            "The agent ended with exit code 1:\nnode: bad option"
+        );
+        let exit = Exit {
+            success: true,
+            code: Some(0),
+            signal: None,
+            stderr_tail: vec![],
+        };
         assert_eq!(exit.explain(), "The agent ended (with exit code 0).");
-        let mut process = spawn("deaf", std::path::Path::new("/nonexistent"), Arc::new(AtomicUsize::new(0)));
+        let mut process = spawn(
+            "deaf",
+            std::path::Path::new("/nonexistent"),
+            Arc::new(AtomicUsize::new(0)),
+        );
         assert!(process.poll().is_none(), "nothing to report while it runs");
         let exit = process.stop();
         assert!(!exit.success);

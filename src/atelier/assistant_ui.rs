@@ -1,6 +1,8 @@
 //! Window › Assistant: a chat with Claude, ChatGPT, Gemini or a local model that works in the
 //! open project. The conversation runs on its own thread (see `fashioncraft::assistant`); its
 //! tools run here, on the window's queue, like an MCP client's (see `agent_hub`).
+#[path = "assistant_acp.rs"]
+mod acp;
 #[path = "antigravity_cli.rs"]
 mod antigravity_cli;
 #[path = "claude_cli.rs"]
@@ -11,8 +13,6 @@ mod cli_process;
 mod codex_cli;
 #[path = "gemini_cli.rs"]
 mod gemini_cli;
-#[path = "assistant_acp.rs"]
-mod acp;
 
 use super::agent_hub::{Job, QUEUED, wait_for};
 use super::assistant_keys::{self, Source};
@@ -427,6 +427,76 @@ impl Transport for Http {
     }
 }
 
+/// What the panel does with a step of the Assistant's agent before it runs.
+pub(super) enum StepGate {
+    /// It runs.
+    Free,
+    /// It is refused: the message says why, for the agent.
+    Refused(String),
+    /// It waits for the person's answer on its card: true runs it, false refuses it.
+    Ask(mpsc::Receiver<bool>),
+}
+
+/// The decision for a step of the Assistant's agent, from the permissions alone: looking is
+/// free; what Settings › Permissions sets to Never is refused; what it sets to Ask first waits,
+/// unless the person allowed that kind always in this project (or an evaluation runs, which
+/// answers its own steps).
+fn gate_decision(
+    tool: &str,
+    arguments: &Value,
+    permissions: &super::settings::Permissions,
+    always_allowed: bool,
+    evaluating: bool,
+) -> Result<bool, String> {
+    use super::settings::Permission;
+    let kind = Kind::of(tool, arguments);
+    match kind.permission(permissions) {
+        Permission::Free => Ok(true),
+        Permission::Never => Err(format!(
+            "Not allowed: the person set \"{}\" to Never in the Assistant's Settings › \
+             Permissions. Do not try it another way; say what you would have done.",
+            kind.asking()
+        )),
+        Permission::Ask => Ok(always_allowed || evaluating),
+    }
+}
+
+impl Atelier {
+    /// Whether a step of the Assistant's agent runs now, is refused, or waits for the person
+    /// (`agent_hub` asks for each step that comes through the chat's own endpoint).
+    pub(super) fn assistant_gate_step(&mut self, tool: &str, arguments: &Value) -> StepGate {
+        let always = self
+            .assistant
+            .always
+            .contains(&(self.assistant_project_key(), Kind::of(tool, arguments)));
+        let decision = gate_decision(
+            tool,
+            arguments,
+            &self.prefs.ai.permissions,
+            always,
+            self.assistant_eval_running(),
+        );
+        match decision {
+            Ok(true) => StepGate::Free,
+            Err(why) => StepGate::Refused(why),
+            Ok(false) => {
+                // The conversation's log, as the other providers' steps that ask first.
+                self.assistant_log(json!({"asks_first": tool}));
+                let (answer, receive) = mpsc::channel();
+                self.assistant.entries.push(Entry::Asked {
+                    kind: Kind::of(tool, arguments),
+                    detail: asked_detail(tool, arguments)
+                        .unwrap_or_else(|| self.assistant_step_detail(arguments)),
+                    answer: None,
+                });
+                self.assistant.asking = Some(answer);
+                self.assistant.asked_at = Some(std::time::Instant::now());
+                StepGate::Ask(receive)
+            }
+        }
+    }
+}
+
 /// Runs one tool on the window's queue and waits for it.
 fn run_in_window(
     sender: &mpsc::Sender<Job>,
@@ -442,6 +512,7 @@ fn run_in_window(
         reply,
         from: "Assistant",
         state: state.clone(),
+        chat: false,
     };
     if sender.send(job).is_err() {
         return ToolResult::error("FashionCraft is closing");
@@ -1868,7 +1939,9 @@ impl Atelier {
                 };
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new(tr("node, pi and FashionCraft's adapter")).size(12.5).weak(),
+                        egui::RichText::new(tr("node, pi and FashionCraft's adapter"))
+                            .size(12.5)
+                            .weak(),
                     )
                     .wrap(),
                 )
@@ -2569,7 +2642,10 @@ impl Atelier {
                     .map(str::to_owned)
                     .unwrap_or_else(|| tr("its own model").to_owned())
             });
-            let model = match own.unwrap_or_else(|| settings.model().trim().to_owned()).as_str() {
+            let model = match own
+                .unwrap_or_else(|| settings.model().trim().to_owned())
+                .as_str()
+            {
                 _ if auto => match self.assistant.last_model.as_str() {
                     "" => tr("Automatic").to_owned(),
                     last => format!(
@@ -2937,7 +3013,9 @@ impl Atelier {
                 // signed into, chosen as the provider on purpose.
                 let settings = self.assistant_settings();
                 let address = settings.base_url().to_owned();
-                if fashioncraft::assistant::is_local_address(&address) || settings.provider.is_agent() {
+                if fashioncraft::assistant::is_local_address(&address)
+                    || settings.provider.is_agent()
+                {
                     self.assistant.input = text;
                     self.assistant_send(ctx);
                 } else {
@@ -3373,7 +3451,8 @@ impl Atelier {
     /// Returns the place of a message whose "Back to before this message" was clicked.
     fn assistant_turns(&self, ui: &mut egui::Ui, busy: bool) -> Option<usize> {
         let entries = &self.assistant.entries;
-        let answers = |e: &Entry| matches!(e, Entry::Model(_) | Entry::Thought(_) | Entry::Tool { .. });
+        let answers =
+            |e: &Entry| matches!(e, Entry::Model(_) | Entry::Thought(_) | Entry::Tool { .. });
         let mut restore = None;
         let mut i = 0;
         while i < entries.len() {
@@ -3922,9 +4001,7 @@ impl Atelier {
             }
             Entry::Thought(text) => {
                 // The agent's reasoning: dim, apart from what it says to the person.
-                ui.add(
-                    egui::Label::new(egui::RichText::new(text).small().weak().italics()).wrap(),
-                );
+                ui.add(egui::Label::new(egui::RichText::new(text).small().weak().italics()).wrap());
             }
             Entry::Notice(text) => {
                 ui.vertical_centered(|ui| {
@@ -4855,7 +4932,8 @@ fn paste_asked(events: &[egui::Event], text_pasted: &mut bool, mac: bool) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::tidy;
+    use super::{gate_decision, tidy};
+    use serde_json::json;
 
     #[test]
     fn the_transcript_marks_have_glyphs() {
@@ -4870,6 +4948,61 @@ mod tests {
                 "{mark} has no glyph"
             );
         }
+    }
+
+    #[test]
+    fn the_agents_steps_follow_the_permissions() {
+        use super::settings::{Permission, Permissions};
+        let default = Permissions::default();
+        // Looking is free; what leaves the project asks first, by default.
+        assert_eq!(
+            gate_decision("scene_summary", &json!({}), &default, false, false),
+            Ok(true)
+        );
+        assert_eq!(
+            gate_decision("sew", &json!({}), &default, false, false),
+            Ok(true)
+        );
+        assert_eq!(
+            gate_decision(
+                "save_project",
+                &json!({"name": "x"}),
+                &default,
+                false,
+                false
+            ),
+            Ok(false)
+        );
+        // Allowed always in this project, or an evaluation that answers its own steps: it runs.
+        assert_eq!(
+            gate_decision("save_project", &json!({"name": "x"}), &default, true, false),
+            Ok(true)
+        );
+        assert_eq!(
+            gate_decision("save_project", &json!({"name": "x"}), &default, false, true),
+            Ok(true)
+        );
+        // Never: refused, with the words for the agent.
+        let mut never = Permissions::default();
+        never.save = Permission::Never;
+        let refused =
+            gate_decision("save_project", &json!({"name": "x"}), &never, true, false).unwrap_err();
+        assert!(
+            refused.contains("Never") && refused.contains("Save the project"),
+            "{refused}"
+        );
+        let mut everything_free = Permissions::default();
+        everything_free.save = Permission::Free;
+        assert_eq!(
+            gate_decision(
+                "save_project",
+                &json!({"name": "x"}),
+                &everything_free,
+                false,
+                false
+            ),
+            Ok(true)
+        );
     }
 
     #[test]

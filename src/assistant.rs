@@ -293,7 +293,11 @@ impl Provider {
         match self {
             Self::Anthropic => "https://api.anthropic.com/v1",
             Self::OpenAi => "https://api.openai.com/v1",
-            Self::CodexCli | Self::ClaudeCli | Self::GeminiCli | Self::AntigravityCli | Self::PiAgent => "",
+            Self::CodexCli
+            | Self::ClaudeCli
+            | Self::GeminiCli
+            | Self::AntigravityCli
+            | Self::PiAgent => "",
             Self::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
             Self::Local => "http://localhost:11434/v1",
         }

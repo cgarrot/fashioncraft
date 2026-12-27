@@ -10,7 +10,7 @@
 //! it wrote and shows it.
 use super::super::agent_hub::{Job, QUEUED};
 use super::super::{Atelier, i18n};
-use super::{Answer, Entry, cli_process, tidy};
+use super::{Answer, Entry, cli_process, picture, tidy};
 use eframe::egui;
 use fashioncraft::acp::{self, Event, Image, Session, State};
 use fashioncraft::acp_process::{self, AgentProcess, Message, Programs};
@@ -69,6 +69,9 @@ pub(super) struct AcpChat {
     config: Vec<acp::ConfigOption>,
     /// A picture of the 3D view asked for the next message, on its way from the window.
     shot: Option<mpsc::Receiver<fashioncraft::agent::ToolResult>>,
+    /// What the window answered a tool of the agent's before the agent's word of the call
+    /// opened its card (the two come by two ways): applied to the card when it opens.
+    mirrors: Vec<(String, fashioncraft::agent::ToolResult)>,
     /// The entry of the chat that text is being appended to, by its place.
     open_model: Option<usize>,
     /// The tool cards open, by call id and their place in the chat.
@@ -87,7 +90,11 @@ impl AcpChat {
     /// What the agent told of itself under `key` (`_meta.pi.key`, or `_meta.key` for an agent
     /// that tells it flat).
     fn told(&self, key: &str) -> Option<&str> {
-        self.meta.get("pi").unwrap_or(&self.meta).get(key).and_then(Value::as_str)
+        self.meta
+            .get("pi")
+            .unwrap_or(&self.meta)
+            .get(key)
+            .and_then(Value::as_str)
     }
     /// The model the agent answers with, as it told it.
     pub(super) fn model(&self) -> Option<&str> {
@@ -113,7 +120,8 @@ impl AcpChat {
 /// The message as the agent takes it: its text (attached files are described in it, as for the
 /// other providers) and its pictures as image blocks.
 fn prompt_parts(text: &str, attachments: &[Attachment]) -> (String, Vec<Image>) {
-    let Value::Array(parts) = fashioncraft::attachments::openai_content(text, attachments, true) else {
+    let Value::Array(parts) = fashioncraft::attachments::openai_content(text, attachments, true)
+    else {
         return (text.to_owned(), Vec::new());
     };
     let mut said = String::new();
@@ -127,7 +135,10 @@ fn prompt_parts(text: &str, attachments: &[Attachment]) -> (String, Vec<Image>) 
                 .and_then(|url| url.strip_prefix("data:"))
                 .and_then(|rest| rest.split_once(";base64,"))
         {
-            images.push(Image { mime: mime.to_owned(), base64: data.to_owned() });
+            images.push(Image {
+                mime: mime.to_owned(),
+                base64: data.to_owned(),
+            });
         }
     }
     (said, images)
@@ -184,7 +195,13 @@ impl Atelier {
     /// Sends `text` (the person's, with FashionCraft's note) to the agent: starts it at the
     /// first message, with `opening` (what the model is told at a conversation's start) in the
     /// session's system prompt.
-    pub(super) fn acp_send(&mut self, ctx: &egui::Context, text: &str, attachments: &[Attachment], opening: &[String]) {
+    pub(super) fn acp_send(
+        &mut self,
+        ctx: &egui::Context,
+        text: &str,
+        attachments: &[Attachment],
+        opening: &[String],
+    ) {
         if self.assistant.acp.is_none() && !self.acp_start(ctx, opening) {
             return;
         }
@@ -203,23 +220,20 @@ impl Atelier {
                 return false;
             }
         };
-        // Until the chat has an endpoint of its own, the agent's tools come through the MCP
-        // server the external agents use, which the person allows.
-        if !self.prefs.ai.agents_allowed {
+        // The chat's endpoint of its own: the agent's tools come through it, whatever the
+        // person chose for the external agents.
+        if let Err(e) = self.agent.set_chat_endpoint(true, _ctx) {
             self.assistant.entries.push(Entry::Problem(format!(
-                "{} {}",
-                i18n::tr(self.prefs.language, "Pi works on this project through FashionCraft's tools."),
-                i18n::tr(
-                    self.prefs.language,
-                    "Turn on Settings › AI agents › Let AI agents use FashionCraft, then send the \
-                     message again."
-                )
+                "FashionCraft could not open its connection for the agent: {e}"
             )));
             return false;
         }
         let dir = fashioncraft::agent::session_dir().join("pi-agent");
         if let Err(e) = std::fs::create_dir_all(dir.join("work")) {
-            self.assistant.entries.push(Entry::Problem(format!("Could not create {}: {e}", dir.display())));
+            self.assistant.entries.push(Entry::Problem(format!(
+                "Could not create {}: {e}",
+                dir.display()
+            )));
             return false;
         }
         // The first time: the person's Pi logins and default model go into the agent's folder.
@@ -235,7 +249,9 @@ impl Atelier {
         let temp = match cli_process::tempdir() {
             Ok(temp) => temp,
             Err(e) => {
-                self.assistant.entries.push(Entry::Problem(format!("Could not create a temporary folder: {e}")));
+                self.assistant.entries.push(Entry::Problem(format!(
+                    "Could not create a temporary folder: {e}"
+                )));
                 return false;
             }
         };
@@ -250,7 +266,8 @@ impl Atelier {
             }
         };
         let mut session = Session::new();
-        if let Err(e) = process.send(&session.initialize("fashioncraft", env!("CARGO_PKG_VERSION"))) {
+        if let Err(e) = process.send(&session.initialize("fashioncraft", env!("CARGO_PKG_VERSION")))
+        {
             self.assistant.entries.push(Entry::Problem(e));
             return false;
         }
@@ -262,6 +279,7 @@ impl Atelier {
         }
         let mut args = programs.cli_args;
         args.push("mcp".into());
+        args.push("--chat".into());
         let servers = vec![json!({"name": "fashioncraft", "command": programs.cli, "args": args})];
         let work = dir.join("work").display().to_string();
         // `session/new` goes once `initialize` is answered (acp_poll): the session opens then,
@@ -281,6 +299,7 @@ impl Atelier {
             meta: Value::Null,
             config: Vec::new(),
             shot: None,
+            mirrors: Vec::new(),
             open_model: None,
             open_tools: Vec::new(),
         });
@@ -293,7 +312,9 @@ impl Atelier {
         if acp.session.state() != State::Ready || acp.pending.is_none() {
             return;
         }
-        let Some((text, images)) = acp.pending.take() else { return };
+        let Some((text, images)) = acp.pending.take() else {
+            return;
+        };
         let mut problem = None;
         match acp.session.begin_turn(&text, &images) {
             Err(e) => problem = Some(e),
@@ -324,7 +345,9 @@ impl Atelier {
             }
             // Nothing to cancel yet: the start is given up, and the next message starts again.
             None if starting => {
-                self.assistant.entries.push(Entry::Notice(i18n::tr(self.prefs.language, "Stopped.").into()));
+                self.assistant.entries.push(Entry::Notice(
+                    i18n::tr(self.prefs.language, "Stopped.").into(),
+                ));
                 self.acp_end_process(false);
             }
             None => {}
@@ -385,7 +408,10 @@ impl Atelier {
             // `initialize` answered: the session opens now.
             if !acp.opened && !acp.session.agent().is_empty() {
                 acp.opened = true;
-                match acp.session.open(&acp.work, &acp.servers, Some(&acp.opening), None) {
+                match acp
+                    .session
+                    .open(&acp.work, &acp.servers, Some(&acp.opening), None)
+                {
                     Ok(request) => {
                         if let Some(process) = acp.process.as_mut()
                             && let Err(e) = process.send(&request)
@@ -404,8 +430,7 @@ impl Atelier {
                 let why = "Pi did not confirm the stop in time: the agent was ended.".to_owned();
                 events.extend(acp.session.abandon(&why));
                 after = After::Ended(why);
-            } else if acp.session.state() == State::Starting
-                && acp.started.elapsed() >= START_GRACE
+            } else if acp.session.state() == State::Starting && acp.started.elapsed() >= START_GRACE
             {
                 let why = "Pi did not answer in time: the agent did not start. Is Pi signed in to a model? \
                            Send the message again to try once more."
@@ -447,12 +472,17 @@ impl Atelier {
                 Event::Text(text) => self.assistant_log(json!({"assistant": text})),
                 Event::TextAppend(text) => self.assistant_log(json!({"assistant_more": text})),
                 Event::Thought(text) => self.assistant_log(json!({"thought": text})),
-                Event::ToolStarted { name, arguments, .. } => {
-                    self.assistant_log(json!({"tool": name, "arguments": arguments}))
-                }
-                Event::ToolFinished { name, text, is_error, .. } => {
-                    self.assistant_log(json!({"result": name, "error": is_error, "text": text, "pictures": 0}))
-                }
+                Event::ToolStarted {
+                    name, arguments, ..
+                } => self.assistant_log(json!({"tool": name, "arguments": arguments})),
+                Event::ToolFinished {
+                    name,
+                    text,
+                    is_error,
+                    ..
+                } => self.assistant_log(
+                    json!({"result": name, "error": is_error, "text": text, "pictures": 0}),
+                ),
                 Event::Notice(text) => self.assistant_log(json!({"notice": text})),
                 Event::TurnEnded { reason, error } => {
                     self.assistant_log(json!({"turn": "ended", "reason": reason, "error": error}))
@@ -472,7 +502,9 @@ impl Atelier {
                     self.assistant.entries.push(Entry::Notice(format!(
                         "{} {agent}{}",
                         i18n::tr(lang, "Connected to"),
-                        model.map(|m| format!(" · {}", fashioncraft::assistant::model_name(&m))).unwrap_or_default()
+                        model
+                            .map(|m| format!(" · {}", fashioncraft::assistant::model_name(&m)))
+                            .unwrap_or_default()
                     )));
                 }
                 Event::Failed(why) => {
@@ -488,7 +520,9 @@ impl Atelier {
                     }
                 }
                 Event::TextAppend(text) => {
-                    let Some(at) = self.acp().and_then(|acp| acp.open_model) else { continue };
+                    let Some(at) = self.acp().and_then(|acp| acp.open_model) else {
+                        continue;
+                    };
                     if matches!(self.assistant.entries.get(at), Some(Entry::Model(_))) {
                         if let Some(Entry::Model(shown)) = self.assistant.entries.get_mut(at) {
                             shown.push_str(&text);
@@ -509,9 +543,15 @@ impl Atelier {
                         _ => self.assistant.entries.push(Entry::Thought(text)),
                     }
                 }
-                Event::ToolStarted { id, name, arguments, .. } => {
+                Event::ToolStarted {
+                    id,
+                    name,
+                    arguments,
+                    ..
+                } => {
                     self.acp_close_text();
                     let name = name.strip_prefix(TOOL_PREFIX).unwrap_or(&name).to_owned();
+                    let tool = name.clone();
                     self.assistant.calls.push(fashioncraft::agent_eval::Call {
                         name: name.clone(),
                         arguments: arguments.clone(),
@@ -532,23 +572,57 @@ impl Atelier {
                         names: Vec::new(),
                     });
                     let at = self.assistant.entries.len() - 1;
+                    // What the window already answered this call (it may finish before the
+                    // agent's word of it opens the card) fills the card now, and closes it.
+                    let waiting = self.acp().and_then(|acp| {
+                        let found = acp.mirrors.iter().position(|(seen, _)| *seen == tool);
+                        found.map(|at| acp.mirrors.remove(at).1)
+                    });
+                    match waiting {
+                        Some(result) => self.acp_fill_card(ctx, at, result),
+                        None => {
+                            if let Some(acp) = self.acp() {
+                                acp.open_tools.push((id, at));
+                            }
+                        }
+                    }
                     if let Some(acp) = self.acp() {
-                        acp.open_tools.push((id, at));
                         acp.open_model = None;
                     }
                 }
-                Event::ToolFinished { id, name, text, is_error } => {
+                Event::ToolFinished {
+                    id,
+                    name,
+                    text,
+                    is_error,
+                } => {
                     let card = self.acp().and_then(|acp| {
-                        acp.open_tools.iter().position(|(seen, _)| *seen == id).map(|at| acp.open_tools.remove(at).1)
+                        acp.open_tools
+                            .iter()
+                            .position(|(seen, _)| *seen == id)
+                            .map(|at| acp.open_tools.remove(at).1)
                     });
                     if let Some(at) = card
-                        && let Some(Entry::Tool { name: began, outcome, pictures: _, started, seconds, names, .. }) =
-                            self.assistant.entries.get_mut(at)
+                        && let Some(Entry::Tool {
+                            name: began,
+                            outcome,
+                            pictures: _,
+                            started,
+                            seconds,
+                            names,
+                            ..
+                        }) = self.assistant.entries.get_mut(at)
                     {
                         *outcome = Some((is_error, text));
                         *seconds = Some(started.elapsed().as_secs_f32());
                         if began == "check_garment" {
-                            *names = self.project.template.panels.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+                            *names = self
+                                .project
+                                .template
+                                .panels
+                                .iter()
+                                .map(|p| (p.id.clone(), p.name.clone()))
+                                .collect();
                         }
                     }
                     let name = name.strip_prefix(TOOL_PREFIX).unwrap_or(&name);
@@ -561,7 +635,9 @@ impl Atelier {
                 Event::Notice(text) => self.assistant.entries.push(Entry::Notice(text)),
                 Event::User(text) => self.assistant.entries.push(Entry::You(text)),
                 Event::Peer { from, text } => {
-                    self.assistant.entries.push(Entry::Notice(format!("@{from}: {text}")));
+                    self.assistant
+                        .entries
+                        .push(Entry::Notice(format!("@{from}: {text}")));
                 }
                 Event::TurnEnded { reason, error } => {
                     self.acp_close_text();
@@ -573,7 +649,9 @@ impl Atelier {
                         self.assistant.failure = Some(reason.clone());
                         self.assistant.entries.push(Entry::Problem(reason));
                     } else if reason == "cancelled" {
-                        self.assistant.entries.push(Entry::Notice(i18n::tr(lang, "Stopped.").into()));
+                        self.assistant
+                            .entries
+                            .push(Entry::Notice(i18n::tr(lang, "Stopped.").into()));
                     }
                     ended = true;
                 }
@@ -630,7 +708,9 @@ impl Atelier {
     /// The stretch of text being shown is tidied once it is whole (the marks are cleaned from
     /// the whole stretch, not from each piece as it comes).
     fn acp_close_text(&mut self) {
-        let Some(at) = self.acp().and_then(|acp| acp.open_model) else { return };
+        let Some(at) = self.acp().and_then(|acp| acp.open_model) else {
+            return;
+        };
         if let Some(Entry::Model(shown)) = self.assistant.entries.get_mut(at) {
             *shown = tidy(shown);
         }
@@ -639,6 +719,98 @@ impl Atelier {
         }
         if let Some(acp) = self.acp() {
             acp.open_model = None;
+        }
+    }
+
+    /// A step of the agent is answered by the window: its card gets the window's own result,
+    /// the pictures in particular. The agent's word of the call opens the card, by another
+    /// way: when it has not come yet, the result waits for it (`agent_hub` calls this).
+    pub(crate) fn acp_mirror(
+        &mut self,
+        ctx: &egui::Context,
+        tool: &str,
+        result: fashioncraft::agent::ToolResult,
+    ) {
+        // The latest open card of that tool: the agent may run several in a row.
+        let open: Vec<usize> = self
+            .assistant
+            .acp
+            .as_ref()
+            .map(|acp| acp.open_tools.iter().map(|(_, at)| *at).collect())
+            .unwrap_or_default();
+        let found = open.iter().rposition(|at| {
+            matches!(self.assistant.entries.get(*at), Some(Entry::Tool { name, .. }) if name == tool)
+        });
+        match found.map(|at| open[at]) {
+            Some(at) => {
+                if let Some(acp) = self.acp() {
+                    acp.open_tools.retain(|(_, card)| *card != at);
+                }
+                self.acp_fill_card(ctx, at, result);
+            }
+            None => {
+                let pictures = result
+                    .content
+                    .iter()
+                    .filter(|c| matches!(c, fashioncraft::agent::Content::Image { .. }))
+                    .count();
+                self.assistant_log(
+                    json!({"result_window": tool, "pictures": pictures, "before_its_card": true}),
+                );
+                if let Some(acp) = self.acp() {
+                    // Only the last answer of a tool waits: an earlier one is a call the agent
+                    // never reported.
+                    acp.mirrors.retain(|(seen, _)| seen != tool);
+                    acp.mirrors.push((tool.to_owned(), result));
+                }
+            }
+        }
+    }
+
+    /// The card at `at` gets what the window answered: the outcome, the pictures, its time.
+    fn acp_fill_card(
+        &mut self,
+        ctx: &egui::Context,
+        at: usize,
+        result: fashioncraft::agent::ToolResult,
+    ) {
+        let pictures: Vec<egui::TextureHandle> = result
+            .content
+            .iter()
+            .enumerate()
+            .filter_map(|(i, content)| match content {
+                fashioncraft::agent::Content::Image { data, .. } => {
+                    picture(ctx, data, format!("assistant-{at}-{i}"))
+                }
+                _ => None,
+            })
+            .collect();
+        let is_error = result.is_error;
+        let text = result.joined_text();
+        self.assistant_log(
+            json!({"result_window": at, "error": is_error, "pictures": pictures.len()}),
+        );
+        let template = &self.project.template;
+        if let Some(Entry::Tool {
+            name,
+            outcome,
+            pictures: shown,
+            started,
+            seconds,
+            names,
+            ..
+        }) = self.assistant.entries.get_mut(at)
+        {
+            *outcome = Some((is_error, text));
+            *shown = pictures;
+            *seconds = Some(started.elapsed().as_secs_f32());
+            if name == "check_garment" {
+                *names = template
+                    .panels
+                    .iter()
+                    .map(|p| (p.id.clone(), p.name.clone()))
+                    .collect();
+            }
         }
     }
 
@@ -665,7 +837,12 @@ impl Atelier {
     /// A picture of the 3D view for the next message: asked of the window as the `screenshot`
     /// tool is (drawn for the purpose, whatever the window's state), attached when it comes.
     pub(super) fn acp_attach_view(&mut self) {
-        if self.assistant.acp.as_ref().is_none_or(|acp| acp.shot.is_some()) {
+        if self
+            .assistant
+            .acp
+            .as_ref()
+            .is_none_or(|acp| acp.shot.is_some())
+        {
             return; // no agent, or a picture is on its way
         }
         let (reply, answer) = mpsc::channel();
@@ -675,9 +852,12 @@ impl Atelier {
             reply,
             from: "Assistant",
             state: Arc::new(AtomicU8::new(QUEUED)),
+            chat: false,
         };
         if self.agent.sender().send(job).is_err() {
-            self.assistant.entries.push(Entry::Problem("FashionCraft is closing".into()));
+            self.assistant
+                .entries
+                .push(Entry::Problem("FashionCraft is closing".into()));
             return;
         }
         if let Some(acp) = self.acp() {
@@ -697,10 +877,16 @@ impl Atelier {
         let (levels, level) = acp.choices("thinkingLevel");
         let mut picked = None;
         if models.is_empty() {
-            let shown = model.as_deref().map(fashioncraft::assistant::model_name).unwrap_or_else(|| "its own model".into());
+            let shown = model
+                .as_deref()
+                .map(fashioncraft::assistant::model_name)
+                .unwrap_or_else(|| "its own model".into());
             ui.label(egui::RichText::new(shown).size(12.).weak());
         } else {
-            let shown = model.as_deref().map(fashioncraft::assistant::model_name).unwrap_or_default();
+            let shown = model
+                .as_deref()
+                .map(fashioncraft::assistant::model_name)
+                .unwrap_or_default();
             egui::ComboBox::from_id_salt("acp.model")
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
@@ -719,7 +905,10 @@ impl Atelier {
                         {
                             continue;
                         }
-                        if ui.selectable_label(model.as_deref() == Some(value.as_str()), name).clicked() {
+                        if ui
+                            .selectable_label(model.as_deref() == Some(value.as_str()), name)
+                            .clicked()
+                        {
                             picked = Some(("model", value.clone()));
                         }
                     }
@@ -730,7 +919,10 @@ impl Atelier {
                 .selected_text(level.clone().unwrap_or_default())
                 .show_ui(ui, |ui| {
                     for (value, name) in &levels {
-                        if ui.selectable_label(level.as_deref() == Some(value.as_str()), name).clicked() {
+                        if ui
+                            .selectable_label(level.as_deref() == Some(value.as_str()), name)
+                            .clicked()
+                        {
                             picked = Some(("thinkingLevel", value.clone()));
                         }
                     }
@@ -743,10 +935,15 @@ impl Atelier {
 
     /// The picture the window drew becomes a file waiting on the chips, as a pasted one does.
     fn acp_attach_shot(&mut self, result: fashioncraft::agent::ToolResult) {
-        let picture = result.content.into_iter().find_map(|content| match content {
-            fashioncraft::agent::Content::Image { data, .. } => fashioncraft::agent::unbase64(&data),
-            _ => None,
-        });
+        let picture = result
+            .content
+            .into_iter()
+            .find_map(|content| match content {
+                fashioncraft::agent::Content::Image { data, .. } => {
+                    fashioncraft::agent::unbase64(&data)
+                }
+                _ => None,
+            });
         match picture {
             Some(bytes) => {
                 self.assistant_attach(fashioncraft::attachments::from_bytes("view.png", &bytes));
@@ -761,12 +958,17 @@ impl Atelier {
     /// now, the rest on a thread that quits joins), or here when it quits. The conversation
     /// stays as shown either way; a later message starts the agent again.
     fn acp_end_process(&mut self, wait: bool) {
-        let Some(mut acp) = self.assistant.acp.take() else { return };
+        let Some(mut acp) = self.assistant.acp.take() else {
+            return;
+        };
         if let Some(process) = acp.process.take() {
             if wait {
                 let _ = process.stop();
             } else if let Ok(ending) = process.begin_stop() {
-                ENDING.lock().unwrap_or_else(|e| e.into_inner()).push(ending);
+                ENDING
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(ending);
             }
             // A thread that could not be started dropped the process: its group was killed.
         }
@@ -796,22 +998,43 @@ mod tests {
 
     /// The value a command gives `name`: `Some` when set, `None` when removed.
     fn env(command: &Command, name: &str) -> Option<OsString> {
-        command.get_envs().find(|(k, _)| *k == OsStr::new(name)).unwrap().1.map(OsStr::to_owned)
+        command
+            .get_envs()
+            .find(|(k, _)| *k == OsStr::new(name))
+            .unwrap()
+            .1
+            .map(OsStr::to_owned)
     }
 
     #[test]
     fn a_message_with_a_picture_goes_as_text_and_an_image_block() {
-        assert_eq!(prompt_parts("Draft this.", &[]), ("Draft this.".to_owned(), Vec::new()));
+        assert_eq!(
+            prompt_parts("Draft this.", &[]),
+            ("Draft this.".to_owned(), Vec::new())
+        );
         let picture = Attachment {
             name: "look.png".into(),
             kind: Kind::Image,
-            payload: Payload::Image { png_base64: "AA==".into(), width: 2, height: 1 },
+            payload: Payload::Image {
+                png_base64: "AA==".into(),
+                width: 2,
+                height: 1,
+            },
             path: None,
         };
         // As for the other providers: the attachment's line, then the person's words.
         let (text, images) = prompt_parts("Draft this.", &[picture]);
-        assert_eq!(text, "Attached: look.png (image, picture, 2 × 1 px) (the picture follows)\n\nDraft this.");
-        assert_eq!(images, vec![Image { mime: "image/png".into(), base64: "AA==".into() }]);
+        assert_eq!(
+            text,
+            "Attached: look.png (image, picture, 2 × 1 px) (the picture follows)\n\nDraft this."
+        );
+        assert_eq!(
+            images,
+            vec![Image {
+                mime: "image/png".into(),
+                base64: "AA==".into()
+            }]
+        );
     }
 
     #[test]
@@ -826,16 +1049,37 @@ mod tests {
         // The temporary folder is the caller's, alive for as long as the adapter runs.
         let temp = cli_process::tempdir().unwrap();
         let mut command = adapter_command(&programs, Path::new("/session/pi-agent"), temp.path());
-        let tmp = env(&command, "TMPDIR").or_else(|| env(&command, "TEMP")).expect("a temporary folder");
-        assert!(std::path::Path::new(&tmp).is_dir(), "the adapter's TMPDIR exists while it runs: {tmp:?}");
+        let tmp = env(&command, "TMPDIR")
+            .or_else(|| env(&command, "TEMP"))
+            .expect("a temporary folder");
+        assert!(
+            std::path::Path::new(&tmp).is_dir(),
+            "the adapter's TMPDIR exists while it runs: {tmp:?}"
+        );
         assert_eq!(command.get_program(), OsStr::new("/nvm/bin/node"));
-        let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let args: Vec<String> = command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert_eq!(args, ["/app/agent-pi/acp/fashioncraft-acp.mjs"]);
-        assert_eq!(command.get_current_dir(), Some(Path::new("/session/pi-agent/work")));
+        assert_eq!(
+            command.get_current_dir(),
+            Some(Path::new("/session/pi-agent/work"))
+        );
         let path: Vec<PathBuf> = std::env::split_paths(&env(&command, "PATH").unwrap()).collect();
-        assert_eq!(&path[..2], [PathBuf::from("/nvm/bin"), PathBuf::from("/nvm/bin")], "pi and node first");
-        assert_eq!(env(&command, "FASHIONCRAFT_ACP_DIR").as_deref(), Some(OsStr::new("/session/pi-agent")));
-        assert_eq!(env(&command, "FASHIONCRAFT_ACP_PROFILE").as_deref(), Some(OsStr::new("fashioncraft")));
+        assert_eq!(
+            &path[..2],
+            [PathBuf::from("/nvm/bin"), PathBuf::from("/nvm/bin")],
+            "pi and node first"
+        );
+        assert_eq!(
+            env(&command, "FASHIONCRAFT_ACP_DIR").as_deref(),
+            Some(OsStr::new("/session/pi-agent"))
+        );
+        assert_eq!(
+            env(&command, "FASHIONCRAFT_ACP_PROFILE").as_deref(),
+            Some(OsStr::new("fashioncraft"))
+        );
         // FashionCraft's other variables never reach the adapter, whichever are set here; only
         // the agent's own and the session folder do (the CLI finds the window through it).
         for (key, value) in command.get_envs() {
@@ -868,6 +1112,7 @@ mod tests {
             meta: json!({"pi": {"model": "zai/glm-5.4", "thinking": "high", "sessionId": "s"}}),
             config: Vec::new(),
             shot: None,
+            mirrors: Vec::new(),
             open_model: None,
             open_tools: Vec::new(),
         };
@@ -875,7 +1120,11 @@ mod tests {
         assert_eq!(chat.thinking(), Some("high"));
         assert!(!chat.busy(), "no process, nothing runs");
         chat.meta = json!({"model": "flat/model", "thinking": "low"});
-        assert_eq!((chat.model(), chat.thinking()), (Some("flat/model"), Some("low")), "an agent that tells it flat");
+        assert_eq!(
+            (chat.model(), chat.thinking()),
+            (Some("flat/model"), Some("low")),
+            "an agent that tells it flat"
+        );
         chat.meta = Value::Null;
         assert_eq!((chat.model(), chat.thinking()), (None, None));
     }
@@ -884,6 +1133,9 @@ mod tests {
     fn a_missing_program_is_named_with_its_fix() {
         // On this machine the lookup finds everything or names what is missing; never silent.
         let _ = acp_process::programs();
-        assert!(acp_process::find_program("definitely-not-a-program", Some(OsStr::new("")), &[]).is_none());
+        assert!(
+            acp_process::find_program("definitely-not-a-program", Some(OsStr::new("")), &[])
+                .is_none()
+        );
     }
 }

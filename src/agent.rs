@@ -1131,12 +1131,14 @@ pub fn handle_mcp(message: &Value, app: &mut dyn AppLink) -> Option<Value> {
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": tools().iter().filter(|t| app.offers(t)).map(|t| json!({
+        "tools/list" => Ok(
+            json!({"tools": tools().iter().filter(|t| app.offers(t)).map(|t| json!({
             "name": t.name,
             "description": t.description,
             "inputSchema": t.input_schema,
             "annotations": {"readOnlyHint": t.read_only()}
-        })).collect::<Vec<_>>()})),
+        })).collect::<Vec<_>>()}),
+        ),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             if !tools().iter().any(|t| t.name == name) {

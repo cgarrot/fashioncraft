@@ -135,12 +135,22 @@ fn headless_mcp_tools_draft_drape_check_edit_undo_picture_save_and_export() {
         "place_graphic",
         "attach_prop_3d",
     ] {
-        assert!(!names.contains(&tool), "{tool} needs the window: not offered headless");
+        assert!(
+            !names.contains(&tool),
+            "{tool} needs the window: not offered headless"
+        );
     }
     let refused = call(&mut session, 30, "render", json!({"name": "look"}));
     assert!(refused.is_error);
-    assert!(refused.joined_text().contains("not available in a headless session"));
-    assert!(refused.joined_text().contains("screenshot"), "and says what to use instead");
+    assert!(
+        refused
+            .joined_text()
+            .contains("not available in a headless session")
+    );
+    assert!(
+        refused.joined_text().contains("screenshot"),
+        "and says what to use instead"
+    );
 
     let summary = json_of(&call(&mut session, 3, "scene_summary", json!({})));
     assert_eq!(summary["headless"], json!(true));

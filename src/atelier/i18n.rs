@@ -1610,14 +1610,6 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Cut and extend" => "Cortar y extender",
         "Create" => "Crear",
         "Back to before this message" => "Volver a antes de este mensaje",
-        "Pi works on this project through FashionCraft's tools." => {
-            "Pi trabaja en este proyecto con las herramientas de FashionCraft."
-        }
-        "Turn on Settings › AI agents › Let AI agents use FashionCraft, then send the message \
-         again." => {
-            "Activa «Dejar que los agentes de IA usen FashionCraft» en Ajustes › Agentes de IA y \
-             envía el mensaje de nuevo."
-        }
         "Connected to" => "Conectado a",
         "Attach a picture of the 3D view to the next message" => {
             "Adjuntar una imagen de la vista 3D al próximo mensaje"

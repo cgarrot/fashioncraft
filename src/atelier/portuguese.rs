@@ -5432,12 +5432,6 @@ pub(super) fn portuguese(text: &str) -> Option<&'static str> {
             "Nada para exportar ainda: o projeto não tem peças"
         }
         "Source: {}" => "Origem: {}",
-        "Pi works on this project through FashionCraft's tools." => {
-            "Pi trabalha neste projeto com as ferramentas do FashionCraft."
-        }
-        "Turn on Settings › AI agents › Let AI agents use FashionCraft, then send the message again." => {
-            "Ative «Permitir que agentes de IA usem o FashionCraft» em Configurações › Agentes de IA e envie a mensagem de novo."
-        }
         "Connected to" => "Conectado a",
         "Stopped." => "Parado.",
         "Found" => "Encontrado",
