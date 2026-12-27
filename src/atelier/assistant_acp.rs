@@ -8,23 +8,36 @@
 //! itself (`Worker`). The agent is the other way round: it is started at the first message and
 //! stays until New chat or until FashionCraft quits; each frame [`Atelier::acp_poll`] reads what
 //! it wrote and shows it.
+use super::super::agent_hub::{Job, QUEUED};
 use super::super::{Atelier, i18n};
-use eframe::egui;
 use super::{Answer, Entry, cli_process, tidy};
-use fashioncraft::acp::{Event, Image, Session, State};
+use eframe::egui;
+use fashioncraft::acp::{self, Event, Image, Session, State};
 use fashioncraft::acp_process::{self, AgentProcess, Message, Programs};
 use fashioncraft::attachments::Attachment;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::AtomicU8;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// How long the agent has to answer a stop before its message is ended from here and the agent
 /// is stopped for good (in the background).
 pub(super) const STOP_GRACE: Duration = std::time::Duration::from_secs(8);
+/// How long the agent has to answer `initialize` and open its session before the start is
+/// given up (a program that hangs, a Pi that cannot start).
+const START_GRACE: Duration = std::time::Duration::from_secs(20);
+/// The most messages of the agent read in one frame; the rest at the next repaint.
+const FRAME_BUDGET: usize = 256;
 /// The agent's tools reach the window as `mcp__fashioncraft__<tool>`: the panel knows them by
 /// their names.
 const TOOL_PREFIX: &str = "mcp__fashioncraft__";
+
+/// Agents being ended in the background. FashionCraft joins them when it quits, so that none
+/// is left running with its Pi.
+static ENDING: Mutex<Vec<JoinHandle<acp_process::Exit>>> = Mutex::new(Vec::new());
 
 pub(super) struct AcpChat {
     /// The adapter and its Pi: `None` once they ended (the next message starts them again).
@@ -32,6 +45,9 @@ pub(super) struct AcpChat {
     session: Session,
     /// Where the adapter keeps this conversation's sessions, its log and its work folder.
     dir: PathBuf,
+    /// The adapter's temporary folder, alive as long as the agent: its removal with the chat
+    /// is what keeps it alive, nothing reads it.
+    _temp: Option<tempfile::TempDir>,
     /// The message that waits for the session to open.
     pending: Option<(String, Vec<Image>)>,
     /// What `session/new` is sent with once `initialize` is answered: the agent's working folder,
@@ -42,10 +58,17 @@ pub(super) struct AcpChat {
     opening: String,
     /// Whether `session/new` was sent.
     opened: bool,
+    /// When the adapter was started.
+    started: Instant,
     /// Since when the person asked to stop and the agent has not answered.
     stopping: Option<Instant>,
-    /// What the agent told of itself (`_meta.pi`: its model, its reasoning level).
+    /// What the agent told of itself with its last reply (`_meta`: for a Pi adapter, `pi.model`
+    /// and `pi.thinking`).
     meta: Value,
+    /// The settings the agent offers: its models and its reasoning levels, to pick from.
+    config: Vec<acp::ConfigOption>,
+    /// A picture of the 3D view asked for the next message, on its way from the window.
+    shot: Option<mpsc::Receiver<fashioncraft::agent::ToolResult>>,
     /// The entry of the chat that text is being appended to, by its place.
     open_model: Option<usize>,
     /// The tool cards open, by call id and their place in the chat.
@@ -57,17 +80,33 @@ impl AcpChat {
     pub(super) fn busy(&self) -> bool {
         self.process.is_some() && matches!(self.session.state(), State::Starting | State::InTurn)
     }
+    /// Whether the person asked to stop and the agent has not answered yet.
+    pub(super) fn stopping(&self) -> bool {
+        self.stopping.is_some()
+    }
+    /// What the agent told of itself under `key` (`_meta.pi.key`, or `_meta.key` for an agent
+    /// that tells it flat).
+    fn told(&self, key: &str) -> Option<&str> {
+        self.meta.get("pi").unwrap_or(&self.meta).get(key).and_then(Value::as_str)
+    }
     /// The model the agent answers with, as it told it.
     pub(super) fn model(&self) -> Option<&str> {
-        self.meta["model"].as_str()
+        self.told("model")
     }
     /// The reasoning level the agent answers with, as it told it.
     pub(super) fn thinking(&self) -> Option<&str> {
-        self.meta["thinking"].as_str()
+        self.told("thinking")
     }
     /// Where the adapter keeps this conversation's sessions.
     pub(super) fn dir(&self) -> &Path {
         &self.dir
+    }
+    /// The choices of a setting the agent offers: `(value, name)`, and the value in effect.
+    pub(super) fn choices(&self, id: &str) -> (Vec<(String, String)>, Option<String>) {
+        match self.config.iter().find(|o| o.id == id) {
+            Some(option) => (option.choices.clone(), option.current.clone()),
+            None => (Vec::new(), None),
+        }
     }
 }
 
@@ -96,8 +135,9 @@ fn prompt_parts(text: &str, attachments: &[Attachment]) -> (String, Vec<Image>) 
 
 /// The adapter's command: node runs it in the session's work folder, with pi and node first on
 /// its PATH (a desktop app's PATH often misses them), FashionCraft's own variables removed but
-/// the agent's, and its temporary folder of its own. What Pi loads is the adapter's business.
-fn adapter_command(programs: &Programs, dir: &Path) -> Command {
+/// the agent's and the session folder's, and `temp` as its temporary folder. What Pi loads is
+/// the adapter's business.
+fn adapter_command(programs: &Programs, dir: &Path, temp: &Path) -> Command {
     let work = dir.join("work");
     let mut command = Command::new(&programs.node);
     command.arg(&programs.adapter).current_dir(&work);
@@ -123,11 +163,16 @@ fn adapter_command(programs: &Programs, dir: &Path) -> Command {
         }
     }
     // cli_process::isolate_temp also sets the working folder: the work folder is set back.
-    if let Ok(temp) = cli_process::tempdir() {
-        cli_process::isolate_temp(&mut command, temp.path());
-        command.current_dir(&work);
-    }
+    cli_process::isolate_temp(&mut command, temp);
+    command.current_dir(&work);
     command
+}
+
+/// The person's own Pi folder, whose logins and default model the agent's folder takes.
+fn user_pi() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| PathBuf::from(home).join(".pi").join("agent"))
 }
 
 impl Atelier {
@@ -177,9 +222,26 @@ impl Atelier {
             self.assistant.entries.push(Entry::Problem(format!("Could not create {}: {e}", dir.display())));
             return false;
         }
-        let command = adapter_command(&programs, &dir);
+        // The first time: the person's Pi logins and default model go into the agent's folder.
+        if let Some(user_pi) = user_pi() {
+            match acp_process::setup_agent_dir(&dir, &user_pi) {
+                Ok(copied) if !copied.is_empty() => {
+                    self.assistant_log(json!({"acp": "setup", "copied": copied}));
+                }
+                Ok(_) => {}
+                Err(e) => self.assistant_log(json!({"acp": "setup failed", "error": e})),
+            }
+        }
+        let temp = match cli_process::tempdir() {
+            Ok(temp) => temp,
+            Err(e) => {
+                self.assistant.entries.push(Entry::Problem(format!("Could not create a temporary folder: {e}")));
+                return false;
+            }
+        };
+        let command = adapter_command(&programs, &dir, temp.path());
         let ctx = _ctx.clone();
-        let spawned = AgentProcess::spawn(command, std::sync::Arc::new(move || ctx.request_repaint()));
+        let spawned = AgentProcess::spawn(command, Arc::new(move || ctx.request_repaint()));
         let mut process = match spawned {
             Ok(process) => process,
             Err(e) => {
@@ -208,13 +270,17 @@ impl Atelier {
             process: Some(process),
             session,
             dir,
+            _temp: Some(temp),
             pending: None,
             work,
             servers,
             opening: prompt,
             opened: false,
+            started: Instant::now(),
             stopping: None,
             meta: Value::Null,
+            config: Vec::new(),
+            shot: None,
             open_model: None,
             open_tools: Vec::new(),
         });
@@ -245,31 +311,48 @@ impl Atelier {
     }
 
     /// Stops the message being answered: the agent is asked to cancel, and ends for good if it
-    /// does not answer within [`STOP_GRACE`].
+    /// does not answer within [`STOP_GRACE`]. A start that has not answered yet is given up.
     pub(super) fn acp_stop(&mut self) {
         let Some(acp) = self.acp() else { return };
-        let Some(request) = acp.session.cancel() else { return };
-        if let Some(process) = acp.process.as_mut() {
-            let _ = process.send(&request);
+        let starting = acp.session.state() == State::Starting;
+        match acp.session.cancel() {
+            Some(request) => {
+                if let Some(process) = acp.process.as_mut() {
+                    let _ = process.send(&request);
+                }
+                acp.stopping = Some(Instant::now());
+            }
+            // Nothing to cancel yet: the start is given up, and the next message starts again.
+            None if starting => {
+                self.assistant.entries.push(Entry::Notice(i18n::tr(self.prefs.language, "Stopped.").into()));
+                self.acp_end_process(false);
+            }
+            None => {}
         }
-        acp.stopping = Some(Instant::now());
     }
 
-    /// Once a frame: what the agent wrote, then what is due for showing.
+    /// Once a frame: what the agent wrote (at most [`FRAME_BUDGET`] messages), then what is due
+    /// for showing.
     pub(super) fn acp_poll(&mut self, ctx: &egui::Context) {
         enum After {
             Nothing,
             Ready,
-            /// The stop was not answered: the agent ends.
-            Stopped(String),
+            /// The agent was ended from here (a stop or a start it did not answer).
+            Ended(String),
             /// The agent's process ended.
             Exited(String),
         }
         let mut events = Vec::new();
         let mut after = After::Nothing;
+        let mut drawn = None;
         let Some(acp) = self.acp() else { return };
+        let was_in_turn = acp.session.state() == State::InTurn;
         if let Some(process) = acp.process.as_mut() {
-            while let Some(message) = process.poll() {
+            let mut budget = FRAME_BUDGET;
+            while budget > 0
+                && let Some(message) = process.poll()
+            {
+                budget -= 1;
                 match message {
                     Message::Parsed(incoming) => events.extend(acp.session.handle(incoming)),
                     Message::Dropped => {}
@@ -280,6 +363,21 @@ impl Atelier {
                         break;
                     }
                 }
+            }
+            if budget == 0 {
+                // More is waiting: the next frame reads it.
+                ctx.request_repaint();
+            }
+        }
+        // The picture of the view asked for the next message: attached when the window drew it.
+        if let Some(shot) = acp.shot.as_mut() {
+            match shot.try_recv() {
+                Ok(result) => {
+                    acp.shot = None;
+                    drawn = Some(result);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => acp.shot = None,
+                Err(mpsc::TryRecvError::Empty) => {}
             }
         }
         if matches!(after, After::Nothing) {
@@ -305,15 +403,30 @@ impl Atelier {
             {
                 let why = "Pi did not confirm the stop in time: the agent was ended.".to_owned();
                 events.extend(acp.session.abandon(&why));
-                after = After::Stopped(why);
+                after = After::Ended(why);
+            } else if acp.session.state() == State::Starting
+                && acp.started.elapsed() >= START_GRACE
+            {
+                let why = "Pi did not answer in time: the agent did not start. Is Pi signed in to a model? \
+                           Send the message again to try once more."
+                    .to_owned();
+                events.extend(acp.session.abandon(&why));
+                after = After::Ended(why);
             }
+        }
+        if let Some(result) = drawn {
+            self.acp_attach_shot(result);
         }
         self.acp_show(ctx, events);
         match after {
             After::Nothing => {}
             After::Ready => self.acp_begin_turn(),
-            After::Stopped(why) | After::Exited(why) => {
-                self.assistant.entries.push(Entry::Problem(why));
+            After::Ended(why) | After::Exited(why) => {
+                // During a message, its end (with the reason) is already said; a start that
+                // failed says it here.
+                if !was_in_turn {
+                    self.assistant.entries.push(Entry::Problem(why));
+                }
                 self.acp_end_process(false);
             }
         }
@@ -328,9 +441,9 @@ impl Atelier {
         for event in events {
             // The conversation's log, as the other providers write it (assistant_log_update).
             match &event {
-                Event::Ready { agent, meta, .. } => self.assistant_log(json!({
-                    "acp": "ready", "agent": agent, "meta": meta,
-                })),
+                Event::Ready { agent, meta, .. } => {
+                    self.assistant_log(json!({"acp": "ready", "agent": agent, "meta": meta}))
+                }
                 Event::Text(text) => self.assistant_log(json!({"assistant": text})),
                 Event::TextAppend(text) => self.assistant_log(json!({"assistant_more": text})),
                 Event::Thought(text) => self.assistant_log(json!({"thought": text})),
@@ -352,13 +465,14 @@ impl Atelier {
                     if let Some(acp) = self.acp() {
                         acp.meta = meta.clone();
                     }
-                    if let Some(model) = meta["model"].as_str() {
-                        self.assistant.last_model = model.to_owned();
+                    let model = self.acp().and_then(|acp| acp.model().map(str::to_owned));
+                    if let Some(model) = &model {
+                        self.assistant.last_model = model.clone();
                     }
                     self.assistant.entries.push(Entry::Notice(format!(
                         "{} {agent}{}",
                         i18n::tr(lang, "Connected to"),
-                        meta["model"].as_str().map(|m| format!(" · {m}")).unwrap_or_default()
+                        model.map(|m| format!(" · {}", fashioncraft::assistant::model_name(&m))).unwrap_or_default()
                     )));
                 }
                 Event::Failed(why) => {
@@ -367,7 +481,7 @@ impl Atelier {
                 }
                 Event::Text(text) => {
                     self.assistant.replies.push(text.clone());
-                    self.assistant.entries.push(Entry::Model(tidy(&text)));
+                    self.assistant.entries.push(Entry::Model(text));
                     let at = self.assistant.entries.len() - 1;
                     if let Some(acp) = self.acp() {
                         acp.open_model = Some(at);
@@ -386,8 +500,17 @@ impl Atelier {
                         acp.open_model = None;
                     }
                 }
-                Event::Thought(text) => self.assistant.entries.push(Entry::Thought(text)),
+                Event::Thought(text) => {
+                    // One block per stretch of reasoning: the flushes of a stretch join. A
+                    // thought that comes while text streams does not cut the text: the stretch
+                    // goes on after it, in the entry it began.
+                    match self.assistant.entries.last_mut() {
+                        Some(Entry::Thought(shown)) => shown.push_str(&text),
+                        _ => self.assistant.entries.push(Entry::Thought(text)),
+                    }
+                }
                 Event::ToolStarted { id, name, arguments, .. } => {
+                    self.acp_close_text();
                     let name = name.strip_prefix(TOOL_PREFIX).unwrap_or(&name).to_owned();
                     self.assistant.calls.push(fashioncraft::agent_eval::Call {
                         name: name.clone(),
@@ -441,20 +564,33 @@ impl Atelier {
                     self.assistant.entries.push(Entry::Notice(format!("@{from}: {text}")));
                 }
                 Event::TurnEnded { reason, error } => {
+                    self.acp_close_text();
                     if let Some(acp) = self.acp() {
                         acp.stopping = None;
                         acp.open_model = None;
                     }
                     if error {
+                        self.assistant.failure = Some(reason.clone());
                         self.assistant.entries.push(Entry::Problem(reason));
                     } else if reason == "cancelled" {
                         self.assistant.entries.push(Entry::Notice(i18n::tr(lang, "Stopped.").into()));
                     }
                     ended = true;
                 }
-                // The settings the agent offers (its models, its reasoning levels) are picked
-                // from the panel's header menus in a later phase.
-                Event::ConfigOptions(_) => {}
+                Event::ConfigOptions(config) => {
+                    if let Some(acp) = self.acp() {
+                        acp.config = config;
+                    }
+                }
+                Event::Meta(meta) => {
+                    if let Some(acp) = self.acp() {
+                        acp.meta = meta;
+                    }
+                    let model = self.acp().and_then(|acp| acp.model().map(str::to_owned));
+                    if let Some(model) = model {
+                        self.assistant.last_model = model;
+                    }
+                }
                 Event::ModelChanged(model) => self.assistant.last_model = model,
                 Event::AuthStatus(status) => {
                     if let Some(acp) = self.acp() {
@@ -480,10 +616,7 @@ impl Atelier {
                 }
             }
         }
-        if failed {
-            self.acp_end_process(false);
-        }
-        if ended {
+        if ended || failed {
             if let Some((_, (_, end))) = self.assistant.turn_times.iter_mut().next_back() {
                 end.get_or_insert_with(Instant::now);
             }
@@ -494,21 +627,148 @@ impl Atelier {
         }
     }
 
-    /// Ends the agent's process: in the background while the window goes on, or here when it
-    /// quits. The conversation stays as shown either way; a later message starts the agent again.
+    /// The stretch of text being shown is tidied once it is whole (the marks are cleaned from
+    /// the whole stretch, not from each piece as it comes).
+    fn acp_close_text(&mut self) {
+        let Some(at) = self.acp().and_then(|acp| acp.open_model) else { return };
+        if let Some(Entry::Model(shown)) = self.assistant.entries.get_mut(at) {
+            *shown = tidy(shown);
+        }
+        if let Some(last) = self.assistant.replies.last_mut() {
+            *last = tidy(last);
+        }
+        if let Some(acp) = self.acp() {
+            acp.open_model = None;
+        }
+    }
+
+    /// Picks one of the agent's settings (its model, its reasoning level): the agent confirms
+    /// it with its next settings, and the header follows.
+    pub(super) fn acp_set_config(&mut self, id: &str, value: &str) {
+        let Some(acp) = self.acp() else { return };
+        let mut problem = None;
+        match acp.session.set_config(id, value) {
+            None => problem = Some("The agent has no session to set.".to_owned()),
+            Some(request) => {
+                if let Some(process) = acp.process.as_mut()
+                    && let Err(e) = process.send(&request)
+                {
+                    problem = Some(e);
+                }
+            }
+        }
+        if let Some(e) = problem {
+            self.assistant.entries.push(Entry::Problem(e));
+        }
+    }
+
+    /// A picture of the 3D view for the next message: asked of the window as the `screenshot`
+    /// tool is (drawn for the purpose, whatever the window's state), attached when it comes.
+    pub(super) fn acp_attach_view(&mut self) {
+        if self.assistant.acp.as_ref().is_none_or(|acp| acp.shot.is_some()) {
+            return; // no agent, or a picture is on its way
+        }
+        let (reply, answer) = mpsc::channel();
+        let job = Job {
+            name: "screenshot".into(),
+            arguments: json!({"area": "view"}),
+            reply,
+            from: "Assistant",
+            state: Arc::new(AtomicU8::new(QUEUED)),
+        };
+        if self.agent.sender().send(job).is_err() {
+            self.assistant.entries.push(Entry::Problem("FashionCraft is closing".into()));
+            return;
+        }
+        if let Some(acp) = self.acp() {
+            acp.shot = Some(answer);
+        }
+    }
+
+    /// The header's menus while the agent is idle: its model and its reasoning level, as it
+    /// offers them (nothing to pick before it is connected).
+    pub(super) fn acp_menus(&mut self, ui: &mut egui::Ui) {
+        let Some(acp) = self.assistant.acp.as_ref() else {
+            ui.label(egui::RichText::new("its own model").size(12.).weak());
+            return;
+        };
+        let lang = self.prefs.language;
+        let (models, model) = acp.choices("model");
+        let (levels, level) = acp.choices("thinkingLevel");
+        let mut picked = None;
+        if models.is_empty() {
+            let shown = model.as_deref().map(fashioncraft::assistant::model_name).unwrap_or_else(|| "its own model".into());
+            ui.label(egui::RichText::new(shown).size(12.).weak());
+        } else {
+            let shown = model.as_deref().map(fashioncraft::assistant::model_name).unwrap_or_default();
+            egui::ComboBox::from_id_salt("acp.model")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    // Every provider's models, as many as the person's Pi has: a search narrows.
+                    let mut search = String::new();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut search)
+                            .desired_width(f32::INFINITY)
+                            .hint_text(i18n::tr(lang, "Search…")),
+                    );
+                    let needle = search.trim().to_lowercase();
+                    for (value, name) in &models {
+                        if !needle.is_empty()
+                            && !name.to_lowercase().contains(&needle)
+                            && !value.to_lowercase().contains(&needle)
+                        {
+                            continue;
+                        }
+                        if ui.selectable_label(model.as_deref() == Some(value.as_str()), name).clicked() {
+                            picked = Some(("model", value.clone()));
+                        }
+                    }
+                });
+        }
+        if !levels.is_empty() {
+            egui::ComboBox::from_id_salt("acp.thinking")
+                .selected_text(level.clone().unwrap_or_default())
+                .show_ui(ui, |ui| {
+                    for (value, name) in &levels {
+                        if ui.selectable_label(level.as_deref() == Some(value.as_str()), name).clicked() {
+                            picked = Some(("thinkingLevel", value.clone()));
+                        }
+                    }
+                });
+        }
+        if let Some((id, value)) = picked {
+            self.acp_set_config(id, &value);
+        }
+    }
+
+    /// The picture the window drew becomes a file waiting on the chips, as a pasted one does.
+    fn acp_attach_shot(&mut self, result: fashioncraft::agent::ToolResult) {
+        let picture = result.content.into_iter().find_map(|content| match content {
+            fashioncraft::agent::Content::Image { data, .. } => fashioncraft::agent::unbase64(&data),
+            _ => None,
+        });
+        match picture {
+            Some(bytes) => {
+                self.assistant_attach(fashioncraft::attachments::from_bytes("view.png", &bytes));
+            }
+            None => self.assistant.entries.push(Entry::Problem(
+                "The view could not be captured: nothing was attached.".into(),
+            )),
+        }
+    }
+
+    /// Ends the agent's process: in the background while the window goes on (its stdin closes
+    /// now, the rest on a thread that quits joins), or here when it quits. The conversation
+    /// stays as shown either way; a later message starts the agent again.
     fn acp_end_process(&mut self, wait: bool) {
         let Some(mut acp) = self.assistant.acp.take() else { return };
         if let Some(process) = acp.process.take() {
             if wait {
                 let _ = process.stop();
-            } else {
-                std::thread::Builder::new()
-                    .name("acp-stop".into())
-                    .spawn(move || {
-                        let _ = process.stop();
-                    })
-                    .ok();
+            } else if let Ok(ending) = process.begin_stop() {
+                ENDING.lock().unwrap_or_else(|e| e.into_inner()).push(ending);
             }
+            // A thread that could not be started dropped the process: its group was killed.
         }
     }
 
@@ -517,9 +777,14 @@ impl Atelier {
         self.acp_end_process(false);
     }
 
-    /// FashionCraft quits: the agent and everything it started end before the window goes.
+    /// FashionCraft quits: the agent and everything it started end before the window goes,
+    /// with the ones still being ended in the background.
     pub(super) fn acp_shutdown(&mut self) {
         self.acp_end_process(true);
+        let mut ending = ENDING.lock().unwrap_or_else(|e| e.into_inner());
+        for handle in ending.drain(..) {
+            let _ = handle.join();
+        }
     }
 }
 
@@ -558,7 +823,11 @@ mod tests {
             cli: "/app/fashioncraft-cli".into(),
             cli_args: vec![],
         };
-        let mut command = adapter_command(&programs, Path::new("/session/pi-agent"));
+        // The temporary folder is the caller's, alive for as long as the adapter runs.
+        let temp = cli_process::tempdir().unwrap();
+        let mut command = adapter_command(&programs, Path::new("/session/pi-agent"), temp.path());
+        let tmp = env(&command, "TMPDIR").or_else(|| env(&command, "TEMP")).expect("a temporary folder");
+        assert!(std::path::Path::new(&tmp).is_dir(), "the adapter's TMPDIR exists while it runs: {tmp:?}");
         assert_eq!(command.get_program(), OsStr::new("/nvm/bin/node"));
         let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args, ["/app/agent-pi/acp/fashioncraft-acp.mjs"]);
@@ -580,6 +849,35 @@ mod tests {
         }
         command.env_remove("FASHIONCRAFT_DATA_DIR");
         assert_eq!(env(&command, "FASHIONCRAFT_DATA_DIR"), None);
+    }
+
+    #[test]
+    fn the_agent_tells_its_model_under_pi() {
+        let mut chat = AcpChat {
+            process: None,
+            session: Session::new(),
+            dir: PathBuf::new(),
+            _temp: None,
+            pending: None,
+            work: String::new(),
+            servers: Vec::new(),
+            opening: String::new(),
+            opened: true,
+            started: Instant::now(),
+            stopping: None,
+            meta: json!({"pi": {"model": "zai/glm-5.4", "thinking": "high", "sessionId": "s"}}),
+            config: Vec::new(),
+            shot: None,
+            open_model: None,
+            open_tools: Vec::new(),
+        };
+        assert_eq!(chat.model(), Some("zai/glm-5.4"));
+        assert_eq!(chat.thinking(), Some("high"));
+        assert!(!chat.busy(), "no process, nothing runs");
+        chat.meta = json!({"model": "flat/model", "thinking": "low"});
+        assert_eq!((chat.model(), chat.thinking()), (Some("flat/model"), Some("low")), "an agent that tells it flat");
+        chat.meta = Value::Null;
+        assert_eq!((chat.model(), chat.thinking()), (None, None));
     }
 
     #[test]

@@ -84,13 +84,17 @@ your own Pi through FashionCraft's adapter (`agent-pi/`), and Pi works on the pr
 FashionCraft's tools, as the other connections do, but keeps the conversation itself. It needs
 Node 22 or newer and Pi (`npm install -g @earendil-works/pi-coding-agent`) with a model you are
 signed in to; the settings page says what it found. Pi runs with its own folder under
-FashionCraft's session folder (its logins and your default model copied there by `node agent-pi/bin/install.mjs`), with
-FashionCraft's tools alone and none of your Pi's extensions, so nothing of your Pi changes. Its
-model and reasoning level are Pi's; the header shows the model that answers. Until the chat has
+FashionCraft's session folder: at the first message, FashionCraft copies your Pi's logins and
+default model into it, never its packages or extensions, and Pi runs there with FashionCraft's
+tools alone, so nothing of your Pi changes. The header's menus pick the model and the reasoning
+level among the ones your Pi offers; the header shows the one that answers. Until the chat has
 an endpoint of its own, **Settings › AI agents › Let AI agents use FashionCraft** must be on:
 the agent's tools reach the window through it. What the agent says streams as it writes; its
-reasoning shows dim; each tool call is a card you can open; **Stop** cancels the message and
-ends Pi if it does not answer. New chat ends Pi; the next message starts it again.
+reasoning shows dim, one block per stretch of it; each tool call is a card you can open; what
+you type while it works waits and goes when the turn ends. **Stop** cancels the message and ends
+Pi if it does not answer within 8 s. Pictures go with a message as with the other connections
+(pasted, dropped, or chosen), and **View** beside the paperclip attaches a picture of the 3D view
+as the window shows it. New chat ends Pi; the next message starts it again.
 
 **Using it.** **Assistant** in the main toolbar (or the right-hand dock rail, [dock layout](ux-dock.md)) opens and closes it as a pinned drawer panel, rail flyout or floating window; while it is folded, a fuchsia
 dot on the button's vicuña means it is thinking or working and an amber one that it waits for you.

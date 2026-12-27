@@ -48,9 +48,13 @@ function parseArgs(argv) {
 
 /** The app's per-user agent dir, used when the app does not pass FASHIONCRAFT_ACP_DIR. */
 export function defaultAgentDir(platform = process.platform, env = process.env, home = os.homedir()) {
-  if (platform === "darwin") return path.join(home, "Library", "Application Support", "FashionCraft", "pi-agent");
-  if (platform === "win32") return path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "FashionCraft", "pi-agent");
-  return path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "fashioncraft", "pi-agent");
+  // The folder the app's Assistant opens: FashionCraft's session folder (under
+  // FASHIONCRAFT_DATA_DIR when the app is given one), then `pi-agent`.
+  const session = env.FASHIONCRAFT_DATA_DIR ? path.join(env.FASHIONCRAFT_DATA_DIR, "session")
+    : platform === "darwin" ? path.join(home, "Library", "Application Support", "FashionCraft", "session")
+    : platform === "win32" ? path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "FashionCraft", "session")
+    : path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "fashioncraft", "session");
+  return path.join(session, "pi-agent");
 }
 
 /** Find `pi` the way a desktop app's PATH would not: PATH first, then the usual install folders. */

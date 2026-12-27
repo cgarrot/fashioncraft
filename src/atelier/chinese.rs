@@ -3547,6 +3547,7 @@ pub(super) fn chinese(text: &str) -> Option<&'static str> {
         "Reasoning" => "推理",
         "Pi's folder" => "Pi 的文件夹",
         "its own model" => "它自己的模型",
+        "Attach a picture of the 3D view to the next message" => "将 3D 视图的图片附加到下一条消息",
         "VIEWPORT DISPLAY" => "视口显示",
         "Anti-aliasing" => "抗锯齿",
         "Off" => "关",

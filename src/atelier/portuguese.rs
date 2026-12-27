@@ -5445,6 +5445,9 @@ pub(super) fn portuguese(text: &str) -> Option<&'static str> {
         "Reasoning" => "Raciocínio",
         "Pi's folder" => "Pasta do Pi",
         "its own model" => "o seu próprio modelo",
+        "Attach a picture of the 3D view to the next message" => {
+            "Anexar uma imagem da vista 3D à próxima mensagem"
+        }
         "(mirror)" => "(espelho)",
         "(copy)" => "(cópia)",
         "Copy of {}" => "Cópia de {}",

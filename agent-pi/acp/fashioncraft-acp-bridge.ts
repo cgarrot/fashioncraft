@@ -62,7 +62,8 @@ function textRoots(cwd: string): string[] {
 /** Folders read_text must never read: Pi's agent dir (models, logins) and FashionCraft's own
  * agent folder (sessions, index, preferences, log). Resolved, so a link cannot expose them. */
 function privateDirs(): string[] {
-  const list = [process.env.PI_CODING_AGENT_DIR, process.env.FASHIONCRAFT_ACP_DIR, process.env.FASHIONCRAFT_ACP_SESSIONS_DIR];
+  // The session folder too: the window's connection file (the agents' token) lives there.
+  const list = [process.env.PI_CODING_AGENT_DIR, process.env.FASHIONCRAFT_ACP_DIR, process.env.FASHIONCRAFT_ACP_SESSIONS_DIR, process.env.FASHIONCRAFT_DATA_DIR];
   const real: string[] = [];
   for (const dir of list) {
     if (!dir) continue;

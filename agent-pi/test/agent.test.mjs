@@ -1,6 +1,7 @@
 // The scripted ACP agent (hand-driven over stdio, runs the MCP server it is given) and the
 // installer (launcher + isolated dir). No model, no window, no network.
 import { test } from "node:test";
+import { defaultAgentDir } from "../bin/install.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -14,6 +15,17 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const AGENT = path.resolve(HERE, "acp-test-agent.mjs");
 const FAKE_MCP = path.resolve(HERE, "fake-mcp.mjs");
 const INSTALL = path.resolve(HERE, "../bin/install.mjs");
+
+test("install.mjs's default agent dir is the app's session folder, under FASHIONCRAFT_DATA_DIR when set", () => {
+  const home = path.join(os.tmpdir(), "fc-install-home");
+  const plain = defaultAgentDir("darwin", {}, home);
+  assert.equal(plain, path.join(home, "Library", "Application Support", "FashionCraft", "session", "pi-agent"));
+  assert.equal(defaultAgentDir("linux", {}, home), path.join(home, ".local", "share", "fashioncraft", "session", "pi-agent"));
+  assert.equal(
+    defaultAgentDir("darwin", { FASHIONCRAFT_DATA_DIR: "/tmp/fc-smoke" }, home),
+    path.join("/tmp/fc-smoke", "session", "pi-agent"),
+  );
+});
 
 async function session(t, mcpServers, extraEnv = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fashioncraft-test-agent-"));

@@ -312,6 +312,31 @@ impl AgentProcess {
         }
     }
 
+    /// Begins ending the agent without blocking: its stdin closes now (an ACP agent ends at
+    /// end of input and takes its children with it), and the rest of [`AgentProcess::stop`]
+    /// runs on a thread of its own, whose handle is returned to be joined when there is time.
+    /// Dropping the handle does not stop the ending.
+    pub fn begin_stop(mut self) -> std::io::Result<JoinHandle<Exit>> {
+        self.close_stdin();
+        std::thread::Builder::new().name("acp-stop".into()).spawn(move || self.finish_stop())
+    }
+
+    /// [`AgentProcess::stop`] once the stdin is closed.
+    fn finish_stop(mut self) -> Exit {
+        if let Some(exit) = self.wait_end(EOF_GRACE) {
+            return exit;
+        }
+        self.signal(false);
+        if let Some(exit) = self.wait_end(TERM_GRACE) {
+            return exit;
+        }
+        self.signal(true);
+        match self.child.wait() {
+            Ok(status) => self.record(&status),
+            Err(e) => self.record_error(e),
+        }
+    }
+
     fn wait_end(&mut self, grace: Duration) -> Option<Exit> {
         let until = Instant::now() + grace;
         loop {
@@ -430,7 +455,21 @@ pub fn find_program(name: &str, path: Option<&std::ffi::OsStr>, folders: &[std::
         .flat_map(std::env::split_paths)
         .chain(folders.iter().cloned())
         .flat_map(|folder| candidates(&folder))
-        .find(|program| program.is_file())
+        .find(|program| program.is_file() && runnable(program))
+}
+
+/// Whether a program can be started: on Unix a file named `node` without a permission to run
+/// it is not the program.
+fn runnable(program: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(program).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 /// Finds `name` on the app's PATH and in the usual folders.
@@ -453,14 +492,34 @@ fn cli_server() -> Option<(std::path::PathBuf, Vec<String>)> {
 /// repository's (a development run).
 fn adapter() -> Option<std::path::PathBuf> {
     if let Some(named) = std::env::var_os("FASHIONCRAFT_ACP_ADAPTER") {
-        let named = std::path::PathBuf::from(named);
-        return named.is_file().then_some(named);
+        let named = PathBuf::from(named);
+        if named.is_file() {
+            return Some(named);
+        }
     }
     let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(ADAPTER)));
-    beside
-        .filter(|p| p.is_file())
-        .or_else(|| Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(ADAPTER)))
-        .filter(|p| p.is_file())
+    // A development run finds the repository's; a released binary does not carry its path.
+    let repository = cfg!(debug_assertions)
+        .then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(ADAPTER))
+        .filter(|p| p.is_file());
+    beside.filter(|p| p.is_file()).or(repository)
+}
+
+/// How long a lookup of the programs stands: the panel asks every frame it is shown.
+const PROGRAMS_TTL: Duration = std::time::Duration::from_secs(5);
+static PROGRAMS: std::sync::Mutex<Option<(Instant, Result<Programs, String>)>> = std::sync::Mutex::new(None);
+
+/// [`programs`](programs), looked for again at most every few seconds: the panel asks each frame.
+pub fn programs_cached() -> Result<Programs, String> {
+    let mut cached = PROGRAMS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, found)) = cached.as_ref()
+        && at.elapsed() < PROGRAMS_TTL
+    {
+        return found.clone();
+    }
+    let found = programs();
+    *cached = Some((Instant::now(), found.clone()));
+    found
 }
 
 /// The programs the Pi agent needs, or what is missing and where to get it.
@@ -490,7 +549,50 @@ pub fn programs() -> Result<Programs, String> {
 
 /// What is missing for the Pi agent, if anything (for the Assistant's connection settings).
 pub fn missing_programs() -> Option<String> {
-    programs().err()
+    programs_cached().err()
+}
+
+/// Prepares the adapter's isolated Pi folder: the person's Pi logins, models and default model
+/// go into it (never their packages, extensions or settings beyond the default), each only
+/// when it is not there already. Returns what was copied. `user_pi` is the person's own Pi
+/// folder (`~/.pi/agent`).
+pub fn setup_agent_dir(dir: &std::path::Path, user_pi: &std::path::Path) -> Result<Vec<&'static str>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    let private = |path: &std::path::Path| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        let _ = path;
+    };
+    let mut copied = Vec::new();
+    for name in ["models.json", "models-store.json", "auth.json"] {
+        let from = user_pi.join(name);
+        let to = dir.join(name);
+        if to.exists() || !from.is_file() {
+            continue;
+        }
+        std::fs::copy(&from, &to).map_err(|e| format!("Could not copy {name} into {}: {e}", dir.display()))?;
+        private(&to);
+        copied.push(name);
+    }
+    // Without a default of its own, Pi answers with the first provider it holds a login for.
+    let settings = dir.join("settings.json");
+    if !settings.exists()
+        && let Ok(theirs) = std::fs::read_to_string(user_pi.join("settings.json"))
+        && let Ok(theirs) = serde_json::from_str::<serde_json::Value>(&theirs)
+    {
+        let provider = theirs["defaultProvider"].as_str().unwrap_or("");
+        let model = theirs["defaultModel"].as_str().unwrap_or("");
+        if !provider.is_empty() && !model.is_empty() {
+            let ours = serde_json::json!({"defaultProvider": provider, "defaultModel": model});
+            std::fs::write(&settings, serde_json::to_string_pretty(&ours).unwrap_or_default()).map_err(|e| e.to_string())?;
+            private(&settings);
+            copied.push("settings.json (default model)");
+        }
+    }
+    Ok(copied)
 }
 
 impl Drop for AgentProcess {
@@ -877,6 +979,50 @@ mod tests {
             .err()
             .expect("a program that does not exist cannot start");
         assert!(error.starts_with("Could not start the agent"), "{error}");
+    }
+
+    #[test]
+    fn a_program_without_the_permission_to_run_is_not_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let dead = dir.path().join("node");
+        std::fs::write(&dead, "#!/bin/sh\n").unwrap();
+        assert_eq!(find_program("node", None, &[dir.path().to_path_buf()]), None, "not runnable");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dead, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(find_program("node", None, &[dir.path().to_path_buf()]), Some(dead));
+        }
+    }
+
+    #[test]
+    fn the_agents_folder_takes_the_logins_and_the_default_model_never_the_packages() {
+        let root = tempfile::tempdir().unwrap();
+        let user_pi = root.path().join("pi").join("agent");
+        std::fs::create_dir_all(&user_pi).unwrap();
+        std::fs::write(user_pi.join("models.json"), "{\"providers\":{}}").unwrap();
+        std::fs::write(user_pi.join("auth.json"), "{\"secret\":\"not-a-real-token\"}").unwrap();
+        std::fs::write(user_pi.join("settings.json"), r#"{"defaultProvider":"zai","defaultModel":"glm-x","packages":["npm:pi-mesh-extension"]}"#).unwrap();
+        let dir = root.path().join("session").join("pi-agent");
+        let copied = setup_agent_dir(&dir, &user_pi).unwrap();
+        assert_eq!(copied, ["models.json", "auth.json", "settings.json (default model)"], "models-store.json was not there to take");
+        let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(settings, serde_json::json!({"defaultProvider": "zai", "defaultModel": "glm-x"}), "the default, never the packages");
+        assert!(!dir.join("packages.json").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(dir.join("auth.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // A second time takes nothing: what is there stays.
+        assert!(setup_agent_dir(&dir, &user_pi).unwrap().is_empty());
+        // Without a default in the person's settings, none is written.
+        let bare = root.path().join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::write(bare.join("auth.json"), "{}").unwrap();
+        let other = root.path().join("other");
+        assert_eq!(setup_agent_dir(&other, &bare).unwrap(), ["auth.json"]);
+        assert!(!other.join("settings.json").exists());
     }
 
     #[test]

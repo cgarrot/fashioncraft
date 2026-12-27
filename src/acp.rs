@@ -388,6 +388,9 @@ pub enum Event {
     /// A message the person sent, replayed by an agent that resumed its session.
     User(String),
     ConfigOptions(Vec<ConfigOption>),
+    /// What the agent tells of itself with a reply (`_meta`: for a Pi adapter, its model and
+    /// reasoning level as they are now).
+    Meta(Value),
     ModelChanged(String),
     AuthStatus(String),
     /// A message from another agent that set this one to work: a turn of its own begins.
@@ -684,8 +687,13 @@ impl Session {
                         )));
                     }
                     (Expected::Config(_), Ok(result)) => {
+                        // The complete snapshot confirms the change; the `_meta` says the agent
+                        // as it is now.
                         if let Some(options) = config_options(result.get("configOptions")) {
                             events.push(Event::ConfigOptions(options));
+                        }
+                        if let Some(meta) = result.get("_meta").filter(|m| m.is_object()) {
+                            events.push(Event::Meta(meta.clone()));
                         }
                     }
                     (Expected::Config(_), Err((_, message))) => {
@@ -1301,6 +1309,17 @@ mod tests {
         assert_eq!(set["params"], json!({"sessionId": "pi-1", "configId": "thinkingLevel", "value": "low"}));
         let events = session.handle_at(Incoming::Reply { id: set["id"].as_u64().unwrap(), result: Err((-32602, "unsupported reasoning level".into())) }, t0());
         assert_eq!(events, vec![Event::Notice("The agent refused the setting: unsupported reasoning level".into())]);
+        // A confirmed setting: the snapshot, then what the agent is now.
+        let set = session.set_config("thinkingLevel", "low").unwrap();
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: set["id"].as_u64().unwrap(),
+                result: Ok(json!({"configOptions": [{"type": "select", "id": "thinkingLevel", "name": "R", "currentValue": "low", "options": [{"value": "low", "name": "low"}, {"value": "max", "name": "max"}]}], "_meta": {"pi": {"model": "zai/glm-5.4", "thinking": "low"}}})),
+            },
+            t0(),
+        );
+        assert!(matches!(&events[0], Event::ConfigOptions(options) if options[0].current.as_deref() == Some("low")));
+        assert_eq!(events[1], Event::Meta(json!({"pi": {"model": "zai/glm-5.4", "thinking": "low"}})));
         let events = session.handle_at(line(r#"{"jsonrpc":"2.0","id":5,"method":"fs/read_text_file","params":{"path":"/etc/passwd"}}"#), t0());
         assert_eq!(events, vec![Event::Unsupported { id: json!(5), method: "fs/read_text_file".into() }]);
         assert_eq!(

@@ -1578,8 +1578,7 @@ impl Atelier {
 
     fn assistant_send(&mut self, ctx: &egui::Context) {
         let mut text = self.assistant.input.trim().to_owned();
-        if (text.is_empty() && self.assistant.pending.is_empty()) || self.assistant.worker.is_some()
-        {
+        if (text.is_empty() && self.assistant.pending.is_empty()) || self.assistant_busy() {
             return;
         }
         // Files without words: words in the person's language, as far as it can be told.
@@ -2600,7 +2599,8 @@ impl Atelier {
             } else if pickable {
                 self.assistant_model_menu(ui, settings, &model);
             } else {
-                ui.label(egui::RichText::new(&model).size(12.).weak());
+                // An agent's model and reasoning level, as it offers them.
+                self.acp_menus(ui);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
@@ -2990,7 +2990,7 @@ impl Atelier {
         let ctx = &ctx;
         let lang = self.prefs.language;
         let tr = |text| i18n::tr(lang, text);
-        let busy = self.assistant.worker.is_some();
+        let busy = self.assistant_busy();
         let asking = self.assistant.asking.is_some();
         let waiting = self.assistant_waiting();
         let input_id = egui::Id::new("assistant.input");
@@ -3058,7 +3058,12 @@ impl Atelier {
                             .assistant
                             .worker
                             .as_ref()
-                            .is_some_and(|w| w.stop.load(Ordering::Relaxed));
+                            .is_some_and(|w| w.stop.load(Ordering::Relaxed))
+                            || self
+                                .assistant
+                                .acp
+                                .as_ref()
+                                .is_some_and(|acp| acp.stopping());
                         if busy && !asking && (stopping || !running) {
                             ui.horizontal(|ui| {
                                 ui.add(egui::Spinner::new().size(12.).color(accent));
@@ -3238,6 +3243,20 @@ impl Atelier {
                                         atelier.assistant_attach_paths(paths);
                                     }
                                 });
+                            }
+                            // An agent reads pictures: the view as the window shows it goes with
+                            // the next message.
+                            if self.assistant_provider().is_agent() {
+                                let view = ui
+                                    .add(|ui: &mut egui::Ui| {
+                                        ghost_button(ui, super::icons::Icon::Eye, tr("View"))
+                                    })
+                                    .on_hover_text(tr(
+                                        "Attach a picture of the 3D view to the next message",
+                                    ));
+                                if view.clicked() {
+                                    self.acp_attach_view();
+                                }
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),

@@ -1619,6 +1619,9 @@ fn spanish(text: &str) -> Option<&'static str> {
              envía el mensaje de nuevo."
         }
         "Connected to" => "Conectado a",
+        "Attach a picture of the 3D view to the next message" => {
+            "Adjuntar una imagen de la vista 3D al próximo mensaje"
+        }
         "Stopped." => "Detenido.",
         "Found" => "Encontrado",
         "node, pi and FashionCraft's adapter" => "node, pi y el adaptador de FashionCraft",
