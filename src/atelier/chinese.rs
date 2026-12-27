@@ -3534,6 +3534,19 @@ pub(super) fn chinese(text: &str) -> Option<&'static str> {
         }
         "New project · draw a piece or pick a template" => "新项目 · 绘制裁片或选择一个模板",
         "Nothing to export yet: the project has no pieces" => "还没有可导出的内容：项目没有裁片",
+        "Pi works on this project through FashionCraft's tools." => {
+            "Pi 通过 FashionCraft 的工具在这个项目上工作。"
+        }
+        "Turn on Settings › AI agents › Let AI agents use FashionCraft, then send the message again." => {
+            "在「设置 › AI 智能体」中开启「允许 AI 智能体使用 FashionCraft」，然后重新发送消息。"
+        }
+        "Connected to" => "已连接到",
+        "Stopped." => "已停止。",
+        "Found" => "已找到",
+        "node, pi and FashionCraft's adapter" => "node、pi 和 FashionCraft 的适配器",
+        "Reasoning" => "推理",
+        "Pi's folder" => "Pi 的文件夹",
+        "its own model" => "它自己的模型",
         "VIEWPORT DISPLAY" => "视口显示",
         "Anti-aliasing" => "抗锯齿",
         "Off" => "关",

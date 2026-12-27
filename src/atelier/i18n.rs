@@ -1610,6 +1610,21 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Cut and extend" => "Cortar y extender",
         "Create" => "Crear",
         "Back to before this message" => "Volver a antes de este mensaje",
+        "Pi works on this project through FashionCraft's tools." => {
+            "Pi trabaja en este proyecto con las herramientas de FashionCraft."
+        }
+        "Turn on Settings › AI agents › Let AI agents use FashionCraft, then send the message \
+         again." => {
+            "Activa «Dejar que los agentes de IA usen FashionCraft» en Ajustes › Agentes de IA y \
+             envía el mensaje de nuevo."
+        }
+        "Connected to" => "Conectado a",
+        "Stopped." => "Detenido.",
+        "Found" => "Encontrado",
+        "node, pi and FashionCraft's adapter" => "node, pi y el adaptador de FashionCraft",
+        "Reasoning" => "Razonamiento",
+        "Pi's folder" => "Carpeta de Pi",
+        "its own model" => "su propio modelo",
         "This piece" => "Esta pieza",
         "This job is getting long:" => "Este trabajo se está alargando:",
         "of the model's time" => "de tiempo del modelo",

@@ -13,6 +13,7 @@
 use crate::acp::{self, Incoming};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -355,6 +356,141 @@ impl AgentProcess {
                 .status();
         }
     }
+}
+
+// --------------------------------------------------------------------------- finding the programs
+
+/// Where the adapter lives in the app: beside the executable, as the packages ship it; in the
+/// repository during development.
+pub const ADAPTER: &str = "agent-pi/acp/fashioncraft-acp.mjs";
+
+/// What the Pi agent needs to run: node (it runs the adapter), pi, the adapter, and this app's
+/// `fashioncraft-cli` (the agent's tools, handed to it at `session/new`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Programs {
+    pub node: PathBuf,
+    pub pi: PathBuf,
+    pub adapter: PathBuf,
+    /// The program that serves `fashioncraft-cli mcp`.
+    pub cli: PathBuf,
+    /// Its arguments before `mcp` (an AppImage runs it as `<AppImage> cli mcp`).
+    pub cli_args: Vec<String>,
+}
+
+/// Folders a desktop app's PATH often misses, where the programs are installed.
+fn usual_folders() -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let home = PathBuf::from(home);
+        // nvm keeps a folder per Node version: the highest is the one in use.
+        let nvm = home.join(".nvm/versions/node");
+        let mut versions: Vec<_> = std::fs::read_dir(&nvm)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter_map(|e| e.path().file_name().and_then(|n| n.to_str()).map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        versions.sort_by_key(|a| version_key(a));
+        for version in versions.into_iter().rev() {
+            folders.push(nvm.join(version).join("bin"));
+        }
+        for folder in [".volta/bin", ".bun/bin", ".local/bin"] {
+            folders.push(home.join(folder));
+        }
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        folders.push(PathBuf::from(appdata).join("npm"));
+    }
+    folders.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
+    folders
+}
+
+/// Orders version folder names by their numbers ("v22.14.0" before "v23.1.0").
+fn version_key(name: &str) -> Vec<u64> {
+    name.trim_start_matches('v')
+        .split(['.', '-'])
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// Finds `name` on `path` (a `PATH` value) and in `folders`, as a program that can be started:
+/// `name`, or on Windows `name.exe` and `name.cmd` (npm's shims).
+pub fn find_program(name: &str, path: Option<&std::ffi::OsStr>, folders: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    let candidates = |folder: &std::path::Path| -> Vec<std::path::PathBuf> {
+        let mut names = vec![std::path::PathBuf::from(name)];
+        if cfg!(windows) {
+            names.push(format!("{name}.exe").into());
+            names.push(format!("{name}.cmd").into());
+        }
+        names.into_iter().map(|n| folder.join(n)).collect()
+    };
+    path.into_iter()
+        .flat_map(std::env::split_paths)
+        .chain(folders.iter().cloned())
+        .flat_map(|folder| candidates(&folder))
+        .find(|program| program.is_file())
+}
+
+/// Finds `name` on the app's PATH and in the usual folders.
+pub fn find_usual(name: &str) -> Option<std::path::PathBuf> {
+    find_program(name, std::env::var_os("PATH").as_deref(), &usual_folders())
+}
+
+/// This app's `fashioncraft-cli` as an MCP server: the file beside the executable, or the
+/// AppImage itself (`<AppImage> cli mcp`).
+fn cli_server() -> Option<(std::path::PathBuf, Vec<String>)> {
+    if let Some(appimage) = std::env::var_os("APPIMAGE") {
+        return Some((appimage.into(), vec!["cli".into()]));
+    }
+    let name = if cfg!(windows) { "fashioncraft-cli.exe" } else { "fashioncraft-cli" };
+    let cli = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(name)))?;
+    cli.is_file().then_some((cli, Vec::new()))
+}
+
+/// The adapter: `FASHIONCRAFT_ACP_ADAPTER` names it; else beside the executable; else the
+/// repository's (a development run).
+fn adapter() -> Option<std::path::PathBuf> {
+    if let Some(named) = std::env::var_os("FASHIONCRAFT_ACP_ADAPTER") {
+        let named = std::path::PathBuf::from(named);
+        return named.is_file().then_some(named);
+    }
+    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(ADAPTER)));
+    beside
+        .filter(|p| p.is_file())
+        .or_else(|| Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(ADAPTER)))
+        .filter(|p| p.is_file())
+}
+
+/// The programs the Pi agent needs, or what is missing and where to get it.
+pub fn programs() -> Result<Programs, String> {
+    let node = find_usual("node").ok_or_else(|| {
+        "Node.js was not found. Pi needs it: install Node 22 or newer (https://nodejs.org), then \
+         restart FashionCraft."
+            .to_owned()
+    })?;
+    let pi = find_usual("pi").ok_or_else(|| {
+        "Pi was not found. Install it (npm install -g @earendil-works/pi-coding-agent), sign in \
+         to a model, then restart FashionCraft."
+            .to_owned()
+    })?;
+    let adapter = adapter().ok_or_else(|| {
+        "FashionCraft's Pi adapter (agent-pi/) was not found next to the app. Reinstall \
+         FashionCraft, or set FASHIONCRAFT_ACP_ADAPTER to fashioncraft-acp.mjs."
+            .to_owned()
+    })?;
+    let (cli, cli_args) = cli_server().ok_or_else(|| {
+        "fashioncraft-cli was not found next to the app: it serves the agent's tools. Reinstall \
+         FashionCraft."
+            .to_owned()
+    })?;
+    Ok(Programs { node, pi, adapter, cli, cli_args })
+}
+
+/// What is missing for the Pi agent, if anything (for the Assistant's connection settings).
+pub fn missing_programs() -> Option<String> {
+    programs().err()
 }
 
 impl Drop for AgentProcess {

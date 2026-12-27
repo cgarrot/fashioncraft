@@ -11,6 +11,8 @@ mod cli_process;
 mod codex_cli;
 #[path = "gemini_cli.rs"]
 mod gemini_cli;
+#[path = "assistant_acp.rs"]
+mod acp;
 
 use super::agent_hub::{Job, QUEUED, wait_for};
 use super::assistant_keys::{self, Source};
@@ -95,6 +97,9 @@ pub(super) struct AssistantUi {
     always: std::collections::HashSet<(String, Kind)>,
     /// This conversation's log in the session folder (assistant-logs/), once it has begun.
     log: Option<PathBuf>,
+    /// The agent (Pi through its ACP adapter) while it runs for this conversation: None until
+    /// the first message and once it ended (`acp`).
+    acp: Option<acp::AcpChat>,
 }
 
 /// A conversation's usage, added up from each request's report.
@@ -170,6 +175,7 @@ impl Default for AssistantUi {
             settings_jump: None,
             always: Default::default(),
             log: None,
+            acp: None,
         }
     }
 }
@@ -181,6 +187,8 @@ enum Entry {
     /// The pieces the next message is about (its "This piece" chip), by name.
     About(Vec<String>),
     Model(String),
+    /// The agent's reasoning (ACP): dim, apart from what it says to the person.
+    Thought(String),
     Tool {
         name: String,
         detail: String,
@@ -1063,6 +1071,8 @@ impl Atelier {
 
     /// Takes what the turn's thread reported.
     fn assistant_updates(&mut self, ctx: &egui::Context) {
+        // The agent's messages first: a turn of its own ends the same way as a thread's.
+        self.acp_poll(ctx);
         let Some(worker) = &self.assistant.worker else {
             return;
         };
@@ -1264,9 +1274,13 @@ impl Atelier {
             // The selection the assistant leaves is not the person's: no chip for it.
             self.assistant.piece_dismissed = self.selected_panels();
         }
-        // The message written while it worked goes now; after a failure it goes back into the
-        // box instead, so it is not lost.
-        if self.assistant.worker.is_none()
+        self.assistant_send_queued(ctx);
+    }
+
+    /// The message written while the assistant worked goes now, once nothing runs; after a
+    /// failure it goes back into the box instead, so it is not lost.
+    fn assistant_send_queued(&mut self, ctx: &egui::Context) {
+        if !self.assistant_busy()
             && let Some(next) = self.assistant.queued.take()
         {
             let failed = matches!(self.assistant.entries.last(), Some(Entry::Problem(_)));
@@ -1274,7 +1288,7 @@ impl Atelier {
             if !failed {
                 self.assistant_send(ctx);
             }
-            self.assistant.input = if self.assistant.worker.is_some() {
+            self.assistant.input = if self.assistant_busy() {
                 typed
             } else if typed.trim().is_empty() {
                 next
@@ -1303,6 +1317,7 @@ impl Atelier {
         self.assistant.pending_note = None;
         self.assistant.queued = None;
         self.assistant.log = None;
+        self.acp_new_conversation();
     }
 
     /// Puts the project back as it was before the message at `at` in the chat (an undo
@@ -1701,6 +1716,8 @@ impl Atelier {
                 pieces.join(", ")
             )
         });
+        // An agent is told these once, at its session's opening (it keeps the conversation).
+        let opening_for_agent = opening.clone();
         let note = opening
             .into_iter()
             .map(Some)
@@ -1711,6 +1728,11 @@ impl Atelier {
             text = fashioncraft::assistant::with_note(&text, note);
         }
         self.assistant.input.clear();
+        if settings.provider.is_agent() {
+            // The agent keeps the conversation and runs the tools itself: it is shown, not driven.
+            self.acp_send(ctx, &text, &attached, &opening_for_agent);
+            return;
+        }
         let (updates, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let permissions = self.prefs.ai.permissions.clone();
@@ -1833,6 +1855,51 @@ impl Atelier {
             ui.painter().circle_filled(dot.center(), 3.5, colour);
             ui.add(egui::Label::new(egui::RichText::new(text).size(12.).weak()).wrap());
         });
+        if provider.is_agent() {
+            // The agent brings its own model and login: there is nothing to type here.
+            settings_row(ui, tr("Found"), |ui| {
+                let found = match fashioncraft::acp_process::programs() {
+                    Ok(programs) => format!(
+                        "Pi {} · Node {} · {}",
+                        programs.pi.display(),
+                        programs.node.display(),
+                        programs.adapter.display()
+                    ),
+                    Err(_) => String::new(),
+                };
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(tr("node, pi and FashionCraft's adapter")).size(12.5).weak(),
+                    )
+                    .wrap(),
+                )
+                .on_hover_text(found);
+            });
+            let (model, thinking, dir) = match &self.assistant.acp {
+                Some(acp) => (
+                    acp.model().map(str::to_owned),
+                    acp.thinking().map(str::to_owned),
+                    Some(acp.dir().display().to_string()),
+                ),
+                None => (None, None, None),
+            };
+            if let Some(model) = model {
+                settings_row(ui, tr("Model"), |ui| {
+                    ui.label(egui::RichText::new(model).size(12.5));
+                });
+                if let Some(thinking) = thinking {
+                    settings_row(ui, tr("Reasoning"), |ui| {
+                        ui.label(egui::RichText::new(thinking).size(12.5));
+                    });
+                }
+            }
+            if let Some(dir) = dir {
+                settings_row(ui, tr("Pi's folder"), |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(dir).size(12.).weak()).wrap());
+                });
+            }
+            return;
+        }
         let suggested = provider.suggested_models();
         settings_row(ui, tr("Model"), |ui| {
             ui.vertical(|ui| {
@@ -2373,7 +2440,9 @@ impl Atelier {
                         ));
                     }
                 }
-                Entry::Notice(t) | Entry::Problem(t) => out.push_str(&format!("({t})\n\n")),
+                Entry::Notice(t) | Entry::Thought(t) | Entry::Problem(t) => {
+                    out.push_str(&format!("({t})\n\n"))
+                }
                 Entry::Paused(steps) => out.push_str(&format!("(Paused after {steps} steps)\n\n")),
                 Entry::LongJob { steps, minutes, .. } => out.push_str(&format!(
                     "(A long job: {steps} steps, {minutes:.0} min)\n\n"
@@ -2492,7 +2561,16 @@ impl Atelier {
             )
             .on_hover_text(settings.provider.label());
             let auto = self.prefs.ai.model_auto && !settings.provider.suggested_models().is_empty();
-            let model = match settings.model().trim() {
+            // An agent's model is its own, as it told it; nothing to pick here yet.
+            let own = settings.provider.is_agent().then(|| {
+                self.assistant
+                    .acp
+                    .as_ref()
+                    .and_then(|acp| acp.model())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| tr("its own model").to_owned())
+            });
+            let model = match own.unwrap_or_else(|| settings.model().trim().to_owned()).as_str() {
                 _ if auto => match self.assistant.last_model.as_str() {
                     "" => tr("Automatic").to_owned(),
                     last => format!(
@@ -2504,6 +2582,7 @@ impl Atelier {
                 "" => tr("Default").to_owned(),
                 id => fashioncraft::assistant::model_name(id),
             };
+            let pickable = !settings.provider.is_agent();
             if state == AssistantState::Waiting {
                 ui.label(
                     egui::RichText::new(tr("waiting for your answer"))
@@ -2518,8 +2597,10 @@ impl Atelier {
                     .show(ui, |ui| {
                         ui.label(egui::RichText::new(&model).size(12.).weak());
                     });
-            } else {
+            } else if pickable {
                 self.assistant_model_menu(ui, settings, &model);
+            } else {
+                ui.label(egui::RichText::new(&model).size(12.).weak());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
@@ -2820,7 +2901,12 @@ impl Atelier {
     }
 
     pub(super) fn assistant_busy(&self) -> bool {
-        self.assistant.worker.is_some()
+        self.assistant.worker.is_some() || self.assistant.acp.as_ref().is_some_and(|acp| acp.busy())
+    }
+
+    /// FashionCraft quits: the agent and everything it started end before the window goes.
+    pub(super) fn assistant_shutdown(&mut self) {
+        self.acp_shutdown();
     }
 
     /// How many entries the chat shows (for the demo mode).
@@ -2846,9 +2932,12 @@ impl Atelier {
             if let Ok(text) = std::env::var("FASHIONCRAFT_ASSISTANT_SEND") {
                 self.assistant.open = true;
                 // A test message never reaches a provider on the internet: with a mistyped or
-                // unread preferences file the address would be the real API's.
-                let address = self.assistant_settings().base_url().to_owned();
-                if fashioncraft::assistant::is_local_address(&address) {
+                // unread preferences file the address would be the real API's. An agent is the
+                // exception: its tools are this window's, and its model is the Pi the person
+                // signed into, chosen as the provider on purpose.
+                let settings = self.assistant_settings();
+                let address = settings.base_url().to_owned();
+                if fashioncraft::assistant::is_local_address(&address) || settings.provider.is_agent() {
                     self.assistant.input = text;
                     self.assistant_send(ctx);
                 } else {
@@ -3003,6 +3092,7 @@ impl Atelier {
                             if let Some(worker) = &self.assistant.worker {
                                 worker.stop.store(true, Ordering::Relaxed);
                             }
+                            self.acp_stop();
                             self.assistant.queued = Some(
                                 tr("Do it the simpler way: start from the drafted garment, \
                                     simulate it and show it to me; we add the details after.")
@@ -3175,6 +3265,7 @@ impl Atelier {
                                             if let Some(worker) = &self.assistant.worker {
                                                 worker.stop.store(true, Ordering::Relaxed);
                                             }
+                                            self.acp_stop();
                                             self.assistant_answer_asked(Answer::Refused);
                                             self.assistant.queued = Some(next);
                                             self.assistant.input.clear();
@@ -3184,10 +3275,11 @@ impl Atelier {
                                             outline_button(ui, super::icons::Icon::Stop, tr("Stop"))
                                         });
                                         super::demo::mark(ui.ctx(), "assistant.stop", stop.rect);
-                                        if stop.clicked()
-                                            && let Some(worker) = &self.assistant.worker
-                                        {
-                                            worker.stop.store(true, Ordering::Relaxed);
+                                        if stop.clicked() {
+                                            if let Some(worker) = &self.assistant.worker {
+                                                worker.stop.store(true, Ordering::Relaxed);
+                                            }
+                                            self.acp_stop();
                                         }
                                         // Enter keeps the message for when this turn ends.
                                         let next = self.assistant.input.trim().to_owned();
@@ -3262,7 +3354,7 @@ impl Atelier {
     /// Returns the place of a message whose "Back to before this message" was clicked.
     fn assistant_turns(&self, ui: &mut egui::Ui, busy: bool) -> Option<usize> {
         let entries = &self.assistant.entries;
-        let answers = |e: &Entry| matches!(e, Entry::Model(_) | Entry::Tool { .. });
+        let answers = |e: &Entry| matches!(e, Entry::Model(_) | Entry::Thought(_) | Entry::Tool { .. });
         let mut restore = None;
         let mut i = 0;
         while i < entries.len() {
@@ -3808,6 +3900,12 @@ impl Atelier {
                     let shown: String = text.chars().take(1200).collect();
                     frame.response.on_hover_text(shown);
                 }
+            }
+            Entry::Thought(text) => {
+                // The agent's reasoning: dim, apart from what it says to the person.
+                ui.add(
+                    egui::Label::new(egui::RichText::new(text).small().weak().italics()).wrap(),
+                );
             }
             Entry::Notice(text) => {
                 ui.vertical_centered(|ui| {
