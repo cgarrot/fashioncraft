@@ -87,9 +87,12 @@ signed in to; the settings page says what it found. Pi runs with its own folder 
 FashionCraft's session folder: at the first message, FashionCraft copies your Pi's logins and
 default model into it, never its packages or extensions, and Pi runs there with FashionCraft's
 tools alone, so nothing of your Pi changes. The header's menus pick the model and the reasoning
-level among the ones your Pi offers; the header shows the one that answers. Until the chat has
-an endpoint of its own, **Settings › AI agents › Let AI agents use FashionCraft** must be on:
-the agent's tools reach the window through it. What the agent says streams as it writes; its
+level among the ones your Pi offers; the header shows the one that answers. Its tools reach the
+window through the Assistant's own connection, so **Settings › AI agents** can stay off.
+Settings › Permissions apply to its steps as to the other connections': by default it asks before
+saving the project or writing a file, and the card offers Allow, Always in this project and No.
+What a tool returns as a picture (a check's view, a screenshot) shows in its card. What the
+agent says streams as it writes; its
 reasoning shows dim, one block per stretch of it; each tool call is a card you can open; what
 you type while it works waits and goes when the turn ends. **Stop** cancels the message and ends
 Pi if it does not answer within 8 s. Pictures go with a message as with the other connections
@@ -341,7 +344,8 @@ the project's notes (`project_notes`) or the window's saved settings (`render_se
 tool call to the open FashionCraft window over a loopback connection on `127.0.0.1`. Each call
 carries a random token that the window writes to `agent-connection.json` in its session folder,
 and only your user can read that file. When the window closes or the switch goes off, the file
-goes away.
+goes away. (`fashioncraft-cli mcp --chat` is the Assistant's agent's own: it reads the
+Assistant's `agent-chat-token` instead, which only its agent is given; it is not for MCP clients.)
 
 **Limits.**
 

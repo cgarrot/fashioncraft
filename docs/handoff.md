@@ -1,5 +1,48 @@
 # Repository handoff
 
+## The chat's own connection, the permissions gate and pictures in the cards (Phase 3 of the Pi agent chat) (`feature/pi-agent-acp-engine`) — 28 December 2026
+
+No physics, solver or file-format change. Follows Phase 2b on its branch, with the CLI half
+written by another thread (`feature/pi-agent-chat-endpoint-cli`, `8552b78`, merged here).
+
+- **What changed:**
+  - **The Assistant's agent has a connection of its own.** `AgentHub::set_chat_endpoint`
+    (`src/atelier/agent_hub.rs`) starts a second loopback listener with a token of its own,
+    written as a `Connection` to `agent-chat-token` in the session folder (0600), removed when it
+    stops; `fashioncraft-cli mcp --chat` (`src/bin/fashioncraft-cli.rs`, `WindowLink::chat` in
+    `src/agent.rs`) reads that file and no other, and the plain `mcp` reads `agent-connection.json`
+    and no other. The agent is handed `mcp --chat` at `session/new`, so **Settings › AI agents ›
+    Let AI agents use FashionCraft can stay off**: the external agents' switch and file are no
+    longer involved, and the two tokens never meet.
+  - **The permissions gate covers the agent's steps.** A job that came through the chat's
+    connection (`Job.chat`) is decided by the panel before it runs (`assistant_gate_step`,
+    `src/atelier/assistant_ui.rs`): Settings › Permissions as for the other connections — looking
+    runs, Never is refused with the words for the agent, Ask first shows the same card (Allow,
+    Always in this project, No) and waits as long as the person takes: the job's state
+    `WAITING` keeps that time out of the call's 600 s (`wait_for`), and the card is answered by
+    the panel's own `asking` channel. The external agents' calls are not touched.
+  - **Pictures in the cards.** What the window answered a tool of the agent's is applied to its
+    card (`acp_mirror`): the outcome, its time, and the pictures a check's view or a screenshot
+    returned. The window often answers before the agent's word of the call has opened the card
+    (two ways, a frame or two apart): such a result waits for the card and fills it as it opens;
+    the agent's own update then finds the card closed.
+- **Measured** (release build, an isolated `FASHIONCRAFT_DATA_DIR`, the external agents' switch
+  off, a picture attached and the development hook's message): no `agent-connection.json` and an
+  `agent-chat-token`; `scene_summary`, `draft_garment`, `simulate` and `check_garment {details,
+  view: front}` all ran through the chat's connection (`error: false`), `check_garment`'s card
+  got its picture (`pictures: 1`), the attached picture was read ("two loose panels in another
+  app"), `save_project` asked first (`asks_first`), the header read `zai/glm-5.4 · high`; no
+  panic. Tests: `tests/agent.rs` 13, `tests/headless_cli_and_photo_bench.rs` 17, the CLI's 2, the
+  panel's gate decision (`gate_decision`: free, ask-first by default and bypassed by Always in
+  this project or an evaluation, Never refused), `cargo fmt --check` clean (the drift the review
+  found in the 2a files under rustfmt 1.95 is formatted here too).
+- **Known limits:** the gate knows a tool by its name: two calls of the same tool in flight at
+  once share the latest open card of that name. A card that waits for the person holds the
+  window's queue (one job at a time, as before), so an external agent's call waits behind it.
+  The chat's connection stays up for the app's life once the agent was started (its token file
+  too); it ends with the window. `agent-pi/` is not copied by the packaging workflows yet: a
+  release package finds no adapter unless `FASHIONCRAFT_ACP_ADAPTER` names one.
+
 ## Pi as an agent in the Assistant panel (`feature/pi-agent-acp-engine` from `0651fd8`) — 27 December 2026
 
 Phase 2b of the Pi agent chat ([plan](pi-agent-chat-plan.md), §3.4 B3–B4). No physics, solver or
