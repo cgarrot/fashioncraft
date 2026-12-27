@@ -1,0 +1,752 @@
+//! An ACP agent as a child process of FashionCraft's own. Its stdout is read and parsed on a
+//! thread of its own and wakes the window through a closure; its stdin takes the app's requests;
+//! [`AgentProcess::stop`] ends the whole tree (the adapter, its Pi, Pi's `fashioncraft-cli mcp`),
+//! politely when it can. The agent runs in a process group of its own, so that a signal reaches
+//! Pi and the MCP server too. No egui here: the window passes the wake closure and decides when
+//! it may block.
+//!
+//! ```text
+//! window thread ──(send)──> stdin ──> agent (adapter) ──> pi ──> fashioncraft-cli mcp
+//! reader thread  <──(poll)── stdout ──┘   each line parsed, then the window is woken
+//! ```
+
+use crate::acp::{self, Incoming};
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// A line over this is not a frame: dropped, and reading resumes at the next newline.
+pub const MAX_LINE: usize = 8 << 20;
+/// How long the agent has to end once its stdin is closed: an ACP agent ends at end of input and
+/// takes its own children with it.
+pub const EOF_GRACE: Duration = Duration::from_secs(3);
+/// How long it then has after TERM before KILL.
+pub const TERM_GRACE: Duration = Duration::from_secs(2);
+/// Lines of stderr kept to explain a failed start.
+const STDERR_LINES: usize = 40;
+/// How often a thread that waits looks again.
+const TICK: Duration = Duration::from_millis(25);
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// What the reader thread hands the window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Message {
+    Parsed(Incoming),
+    /// A line over [`MAX_LINE`]: not a frame. (A line that is not JSON is dropped without a word:
+    /// a diagnostic is not a frame either.)
+    Dropped,
+    /// The agent's stdout ended: it is exiting, and its exit follows.
+    Eof,
+    Exited(Exit),
+}
+
+/// How the agent ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exit {
+    pub success: bool,
+    pub code: Option<i32>,
+    /// On Unix, the signal that ended it.
+    pub signal: Option<i32>,
+    /// The last lines it wrote on stderr.
+    pub stderr_tail: Vec<String>,
+}
+
+impl Exit {
+    fn from_status(status: &ExitStatus, stderr_tail: Vec<String>) -> Self {
+        #[cfg(unix)]
+        let signal = {
+            use std::os::unix::process::ExitStatusExt;
+            status.signal()
+        };
+        #[cfg(not(unix))]
+        let signal = None;
+        Self {
+            success: status.success(),
+            code: status.code(),
+            signal,
+            stderr_tail,
+        }
+    }
+
+    /// What happened, for the conversation.
+    pub fn explain(&self) -> String {
+        let how = if let Some(signal) = self.signal {
+            format!("killed by signal {signal}")
+        } else {
+            match self.code {
+                Some(code) => format!("with exit code {code}"),
+                None => "without an exit code".to_owned(),
+            }
+        };
+        let tail = self
+            .stderr_tail
+            .iter()
+            .rev()
+            .take(8)
+            .rev()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        if self.success {
+            format!("The agent ended ({how}).")
+        } else if tail.trim().is_empty() {
+            format!("The agent ended {how}.")
+        } else {
+            format!("The agent ended {how}:\n{tail}")
+        }
+    }
+}
+
+/// The agent's process: started by the window, read on a thread, stopped as a tree.
+pub struct AgentProcess {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    messages: Receiver<Message>,
+    stderr_tail: Arc<Mutex<Vec<String>>>,
+    /// Unix: the process group's id, which is the agent's own pid (`process_group(0)`).
+    group: Option<u32>,
+    /// When stdout ended.
+    eof: Option<Instant>,
+    /// When TERM was sent.
+    termed: Option<Instant>,
+    exit: Option<Exit>,
+}
+
+impl AgentProcess {
+    /// Starts `command` with pipes for its protocol. The command's program, arguments, working
+    /// folder and environment are the caller's. `wake` runs on the reader thread after every
+    /// message: the window requests a repaint there (its own coalescing).
+    pub fn spawn(mut command: Command, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, String> {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // No console of its own. A new process group would change how Ctrl+C reaches it,
+            // and `taskkill /T` needs none.
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let child = command.spawn().map_err(|e| format!("Could not start the agent: {e}"))?;
+        let mut child: Result<Child, String> = Ok(child);
+        let stdin = child.as_mut().ok().and_then(|c| c.stdin.take());
+        let stdout = child.as_mut().ok().and_then(|c| c.stdout.take());
+        let stderr = child.as_mut().ok().and_then(|c| c.stderr.take());
+        let (stdin, stdout, stderr) = match (stdin, stdout, stderr) {
+            (Some(stdin), Some(stdout), Some(stderr)) => (stdin, stdout, stderr),
+            _ => return Err("The agent was started without its pipes".into()),
+        };
+        let (sender, messages) = mpsc::channel();
+        let stderr_tail = Arc::new(Mutex::new(Vec::new()));
+        let reader = {
+            let wake = wake.clone();
+            thread("acp-reader", move || read_frames(stdout, sender, wake))
+        };
+        let stderr_thread = {
+            let tail = stderr_tail.clone();
+            thread("acp-stderr", move || keep_stderr_tail(stderr, tail))
+        };
+        let threads = reader.and_then(|reader| stderr_thread.map(|stderr| (reader, stderr)));
+        if let Err(error) = threads {
+            // No thread to read it: end it now rather than leave it running unread.
+            if let Ok(mut child) = child {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return Err(format!("Could not start the agent's reader thread: {error}"));
+        }
+        // The threads end by themselves when the agent's pipes close; their handles are not kept.
+        let child = child.expect("the child was started");
+        #[cfg(unix)]
+        let group = Some(child.id());
+        #[cfg(not(unix))]
+        let group = None;
+        Ok(Self {
+            child,
+            stdin: Some(stdin),
+            messages,
+            stderr_tail,
+            group,
+            eof: None,
+            termed: None,
+            exit: None,
+        })
+    }
+
+    /// The agent's pid.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+    /// Whether its end was reported.
+    pub fn exited(&self) -> bool {
+        self.exit.is_some()
+    }
+    pub fn exit(&self) -> Option<&Exit> {
+        self.exit.as_ref()
+    }
+
+    /// One request to the agent.
+    pub fn send(&mut self, request: &Value) -> Result<(), String> {
+        let Some(stdin) = self.stdin.as_mut() else {
+            return Err("The agent is no longer running".into());
+        };
+        let mut text = serde_json::to_string(request).map_err(|e| e.to_string())?;
+        text.push('\n');
+        stdin
+            .write_all(text.as_bytes())
+            .and_then(|_| stdin.flush())
+            .map_err(|_| "The agent is no longer running".to_owned())
+    }
+
+    /// What arrived since the last call. Never blocks: once stdout has ended, the process is
+    /// given [`EOF_GRACE`] to exit on its own, then TERM, then KILL after [`TERM_GRACE`], each
+    /// step on a later call.
+    pub fn poll(&mut self) -> Option<Message> {
+        if self.exit.is_some() {
+            return None;
+        }
+        match self.messages.try_recv() {
+            Ok(Message::Parsed(incoming)) => Some(Message::Parsed(incoming)),
+            Ok(Message::Dropped) => Some(Message::Dropped),
+            Ok(Message::Eof) | Err(TryRecvError::Disconnected) => {
+                self.eof.get_or_insert_with(Instant::now);
+                self.settle()
+            }
+            Err(TryRecvError::Empty) => {
+                if self.eof.is_some() {
+                    self.settle()
+                } else {
+                    None
+                }
+            }
+            Ok(other) => Some(other),
+        }
+    }
+
+    /// After stdout ended: the agent's exit when it has one, the next signal when it is due.
+    fn settle(&mut self) -> Option<Message> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Some(Message::Exited(self.record(&status))),
+            Ok(None) => {
+                let now = Instant::now();
+                let eof = self.eof.unwrap_or(now);
+                match self.termed {
+                    None if now - eof >= EOF_GRACE => {
+                        self.signal(false);
+                        self.termed = Some(now);
+                    }
+                    Some(at) if now - at >= TERM_GRACE => self.signal(true),
+                    _ => {}
+                }
+                None
+            }
+            Err(e) => Some(Message::Exited(self.record_error(e))),
+        }
+    }
+
+    fn record(&mut self, status: &ExitStatus) -> Exit {
+        let exit = Exit::from_status(status, self.stderr_tail());
+        self.exit = Some(exit.clone());
+        exit
+    }
+
+    fn record_error(&mut self, error: std::io::Error) -> Exit {
+        let exit = Exit {
+            success: false,
+            code: None,
+            signal: None,
+            stderr_tail: vec![error.to_string()],
+        };
+        self.exit = Some(exit.clone());
+        exit
+    }
+
+    /// The last lines the agent wrote on stderr.
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Closes the agent's stdin: an ACP agent ends at end of input.
+    fn close_stdin(&mut self) {
+        self.stdin = None;
+    }
+
+    /// Ends the agent and everything it started. Its stdin closes first; an agent that ends
+    /// there is given [`EOF_GRACE`]; then its process group gets TERM, and KILL after
+    /// [`TERM_GRACE`]. Blocks until the agent is gone: call it where that is allowed (quitting,
+    /// a thread of the window's), not in a frame that draws. Dropping the process without
+    /// stopping it kills the group instead.
+    pub fn stop(mut self) -> Exit {
+        self.close_stdin();
+        if let Some(exit) = self.wait_end(EOF_GRACE) {
+            return exit;
+        }
+        self.signal(false);
+        if let Some(exit) = self.wait_end(TERM_GRACE) {
+            return exit;
+        }
+        self.signal(true);
+        match self.child.wait() {
+            Ok(status) => self.record(&status),
+            Err(e) => self.record_error(e),
+        }
+    }
+
+    fn wait_end(&mut self, grace: Duration) -> Option<Exit> {
+        let until = Instant::now() + grace;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return Some(self.record(&status)),
+                Ok(None) => {}
+                Err(e) => return Some(self.record_error(e)),
+            }
+            if Instant::now() >= until {
+                return None;
+            }
+            std::thread::sleep(TICK);
+        }
+    }
+
+    /// Signals the whole tree: TERM, or KILL.
+    fn signal(&self, kill: bool) {
+        #[cfg(unix)]
+        {
+            let Some(group) = self.group.and_then(|g| i32::try_from(g).ok()) else {
+                return;
+            };
+            if group <= 1 {
+                return;
+            }
+            // SAFETY: `killpg` only queues a signal. The group is the agent's own, made by
+            // `process_group(0)` when it started, so the signal cannot reach a process of ours.
+            unsafe {
+                libc::killpg(group, if kill { libc::SIGKILL } else { libc::SIGTERM });
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // `taskkill /T` ends the tree: the adapter, Pi, the MCP server.
+            let _ = Command::new("taskkill")
+                .args(["/PID", &self.child.id().to_string(), "/T"])
+                .args(kill.then_some("/F"))
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
+impl Drop for AgentProcess {
+    /// Never leaves the agent running: one that was not stopped gets KILL for its group.
+    fn drop(&mut self) {
+        self.close_stdin();
+        if self.exit.is_none() {
+            self.signal(true);
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn thread(name: &str, run: impl FnOnce() + Send + 'static) -> std::io::Result<JoinHandle<()>> {
+    std::thread::Builder::new().name(name.into()).spawn(run)
+}
+
+/// Reads the agent's stdout to its end: each line under [`MAX_LINE`] is parsed and handed over,
+/// anything else is dropped without a word; then the window is told the stream ended.
+fn read_frames(stdout: ChildStdout, sender: mpsc::Sender<Message>, wake: Arc<dyn Fn() + Send + Sync>) {
+    let mut reader = BufReader::new(stdout);
+    let mut line: Vec<u8> = Vec::new();
+    let mut too_long = false;
+    let mut chunk = [0u8; 64 << 10];
+    let deliver = |line: &mut Vec<u8>, too_long: &mut bool, wake: &Arc<dyn Fn() + Send + Sync>| {
+        let message = if *too_long {
+            Message::Dropped
+        } else if let Some(incoming) = acp::parse(&String::from_utf8_lossy(line)) {
+            Message::Parsed(incoming)
+        } else {
+            line.clear();
+            *too_long = false;
+            return;
+        };
+        line.clear();
+        *too_long = false;
+        let _ = sender.send(message);
+        wake();
+    };
+    loop {
+        let read = match reader.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        let buf = &chunk[..read];
+        let mut start = 0;
+        while let Some(newline) = buf[start..].iter().position(|&b| b == b'\n') {
+            let end = start + newline;
+            feed(&mut line, &mut too_long, &buf[start..end]);
+            deliver(&mut line, &mut too_long, &wake);
+            start = end + 1;
+        }
+        feed(&mut line, &mut too_long, &buf[start..]);
+    }
+    if !line.is_empty() {
+        deliver(&mut line, &mut too_long, &wake);
+    }
+    let _ = sender.send(Message::Eof);
+    wake();
+}
+
+/// Adds `piece` to the line under way, marking it too long past [`MAX_LINE`] (kept empty then).
+fn feed(line: &mut Vec<u8>, too_long: &mut bool, piece: &[u8]) {
+    if *too_long {
+        return;
+    }
+    if line.len() + piece.len() > MAX_LINE {
+        line.clear();
+        *too_long = true;
+        return;
+    }
+    line.extend_from_slice(piece);
+}
+
+/// Keeps the last [`STDERR_LINES`] lines of the agent's stderr.
+fn keep_stderr_tail(stderr: std::process::ChildStderr, tail: Arc<Mutex<Vec<String>>>) {
+    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+        let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+        if tail.len() >= STDERR_LINES {
+            tail.remove(0);
+        }
+        tail.push(line);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Which role the test binary plays as its own child (`child_role`).
+    const CHILD: &str = "FASHIONCRAFT_ACP_TEST_CHILD";
+    /// Set on a helper the child starts: it ignores TERM and never ends.
+    const HELPER: &str = "FASHIONCRAFT_ACP_TEST_HELPER";
+    /// Where the helper writes its pid.
+    const PID_FILE: &str = "FASHIONCRAFT_ACP_TEST_PID_FILE";
+
+    /// A scripted agent that speaks ACP: answers every request, says one thing, ends at EOF and
+    /// takes its helper with it, as Pi does.
+    fn polite() -> ! {
+        let mut helper = spawn_helper();
+        let stdin = std::io::stdin();
+        let mut reader = BufReader::new(stdin.lock());
+        let mut line = String::new();
+        let mut first = true;
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let mut out = std::io::stdout().lock();
+            if let Some(id) = message.get("id") {
+                let _ = writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}}));
+            }
+            if first {
+                first = false;
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s", "update": {
+                        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hello from the agent"}}}})
+                );
+            }
+            let _ = out.flush();
+        }
+        unsafe {
+            libc::kill(helper.id() as i32, libc::SIGKILL);
+        }
+        let _ = helper.wait();
+        std::process::exit(0)
+    }
+
+    /// A scripted agent that neither reads its stdin nor heeds TERM, with a helper of the same
+    /// temper: only a KILL for the group ends it.
+    #[expect(clippy::zombie_processes, reason = "the helper is meant to outlive this process: the test ends the group")]
+    fn deaf() -> ! {
+        let _helper = spawn_helper();
+        ignore_term();
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    /// Writes a line past [`MAX_LINE`], then answers requests: the line must be dropped, the
+    /// answers kept.
+    fn noisy() -> ! {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{}", "x".repeat(MAX_LINE + 10));
+        let _ = writeln!(out, "a diagnostic is not a frame");
+        let _ = out.flush();
+        let stdin = std::io::stdin();
+        let mut reader = BufReader::new(stdin.lock());
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            if let Ok(message) = serde_json::from_str::<Value>(&line)
+                && let Some(id) = message.get("id")
+            {
+                let _ = writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}}));
+                let _ = out.flush();
+            }
+        }
+        std::process::exit(0)
+    }
+
+    fn ignore_term() {
+        // SAFETY: `signal` only changes this process's disposition for SIGTERM.
+        unsafe {
+            libc::signal(libc::SIGTERM, libc::SIG_IGN);
+        }
+    }
+
+    /// Starts this test binary again as a helper: it writes its pid and never ends.
+    fn spawn_helper() -> Child {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "acp_process::tests::child_role", "--nocapture"])
+            .env(HELPER, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the helper starts")
+    }
+
+    fn helper() -> ! {
+        ignore_term();
+        if let Some(file) = std::env::var_os(PID_FILE) {
+            let _ = std::fs::write(file, std::process::id().to_string());
+        }
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    /// The test binary as the scripted agent `mode`.
+    fn agent(mode: &str, pid_file: &std::path::Path) -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "acp_process::tests::child_role", "--nocapture"])
+            .env(CHILD, mode)
+            .env(PID_FILE, pid_file)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    fn spawn(mode: &str, pid_file: &std::path::Path, wakes: Arc<AtomicUsize>) -> AgentProcess {
+        AgentProcess::spawn(agent(mode, pid_file), Arc::new(move || {
+            wakes.fetch_add(1, Ordering::SeqCst);
+        }))
+        .unwrap_or_else(|error| panic!("the agent does not start: {error}"))
+    }
+
+    /// The helper's pid, once it wrote it.
+    fn helper_pid(pid_file: &std::path::Path) -> i32 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(pid_file)
+                && let Ok(pid) = text.trim().parse::<i32>()
+            {
+                return pid;
+            }
+            assert!(Instant::now() < deadline, "the helper never wrote its pid");
+            std::thread::sleep(TICK);
+        }
+    }
+
+    /// Whether a process still exists (zombies included), asked directly.
+    fn alive(pid: i32) -> bool {
+        // SAFETY: signal 0 checks for the process without touching it.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// Waits until the process is gone; false if it is still there.
+    fn gone(pid: i32) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while alive(pid) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(TICK);
+        }
+        true
+    }
+
+    fn poll_until(process: &mut AgentProcess, mut done: impl FnMut(&Message) -> bool) -> Vec<Message> {
+        let mut got = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            match process.poll() {
+                Some(message) => {
+                    let stop = done(&message);
+                    got.push(message);
+                    if stop {
+                        return got;
+                    }
+                }
+                None => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+        got
+    }
+
+    /// The roles the test binary plays when it is its own child (selected by `CHILD`/`HELPER`).
+    /// As a test of its own, it does nothing.
+    #[test]
+    fn child_role() {
+        if std::env::var_os(HELPER).is_some() {
+            helper();
+        }
+        if let Ok(mode) = std::env::var(CHILD) {
+            match mode.as_str() {
+                "polite" => polite(),
+                "deaf" => deaf(),
+                "noisy" => noisy(),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_polite_agent_is_read_parsed_and_ends_at_the_close_of_its_stdin() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("helper.pid");
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let mut process = spawn("polite", &pid_file, wakes.clone());
+        process
+            .send(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
+            .expect("the request goes");
+        let got = poll_until(&mut process, |m| matches!(m, Message::Parsed(Incoming::Text { .. })));
+        assert_eq!(
+            got,
+            vec![
+                Message::Parsed(Incoming::Reply { id: 1, result: Ok(json!({"ok": true})) }),
+                Message::Parsed(Incoming::Text { thought: false, text: "hello from the agent".into() }),
+            ],
+            "the harness's own lines on stdout are not frames"
+        );
+        assert!(wakes.load(Ordering::SeqCst) >= 2, "the window is woken per message");
+        let helper = helper_pid(&pid_file);
+        assert!(alive(helper));
+        assert!(!process.exited());
+        let agent = process.pid() as i32;
+
+        let started = Instant::now();
+        let exit = process.stop();
+        assert!(exit.success, "{}", exit.explain());
+        assert_eq!(exit.code, Some(0));
+        assert!(
+            started.elapsed() < EOF_GRACE,
+            "a polite agent ends at EOF: {:?}",
+            started.elapsed()
+        );
+        assert!(gone(helper), "it takes its helper with it, as Pi does");
+        assert!(gone(agent));
+    }
+
+    #[test]
+    fn a_deaf_agent_and_its_helper_end_with_the_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("helper.pid");
+        let process = spawn("deaf", &pid_file, Arc::new(AtomicUsize::new(0)));
+        let helper = helper_pid(&pid_file);
+        let agent = process.pid() as i32;
+        assert!(alive(agent) && alive(helper));
+
+        let started = Instant::now();
+        let exit = process.stop();
+        let took = started.elapsed();
+        assert!(!exit.success, "ended by KILL: {}", exit.explain());
+        assert_eq!(exit.signal, Some(libc::SIGKILL));
+        assert!(
+            took >= EOF_GRACE + TERM_GRACE - Duration::from_millis(100),
+            "both graces were given: {took:?}"
+        );
+        assert!(took < EOF_GRACE + TERM_GRACE + Duration::from_secs(3), "{took:?}");
+        assert!(gone(agent), "the agent is gone");
+        assert!(gone(helper), "and so is the helper it started: the signal reached the group");
+    }
+
+    #[test]
+    fn a_line_past_the_cap_is_dropped_and_the_rest_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("helper.pid");
+        let mut process = spawn("noisy", &pid_file, Arc::new(AtomicUsize::new(0)));
+        process.send(&json!({"jsonrpc": "2.0", "id": 4, "method": "ping"})).unwrap();
+        let got = poll_until(&mut process, |m| matches!(m, Message::Parsed(Incoming::Reply { id: 4, .. })));
+        assert_eq!(
+            got,
+            vec![Message::Dropped, Message::Parsed(Incoming::Reply { id: 4, result: Ok(json!({"ok": true})) })],
+            "the oversized line counts once, the diagnostic not at all"
+        );
+        let exit = process.stop();
+        assert!(exit.success, "{}", exit.explain());
+    }
+
+    #[test]
+    fn dropping_an_agent_that_was_not_stopped_kills_its_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("helper.pid");
+        let process = spawn("deaf", &pid_file, Arc::new(AtomicUsize::new(0)));
+        let helper = helper_pid(&pid_file);
+        let agent = process.pid() as i32;
+        let started = Instant::now();
+        drop(process);
+        assert!(started.elapsed() < Duration::from_secs(2), "drop does not wait for a grace");
+        assert!(gone(agent) && gone(helper));
+    }
+
+    #[test]
+    fn a_command_that_cannot_start_is_said_not_hidden() {
+        let mut command = Command::new("/nonexistent/fashioncraft-acp");
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let error = AgentProcess::spawn(command, Arc::new(|| {}))
+            .err()
+            .expect("a program that does not exist cannot start");
+        assert!(error.starts_with("Could not start the agent"), "{error}");
+    }
+
+    #[test]
+    fn an_exit_is_explained_with_its_signal_or_stderr() {
+        let exit = Exit { success: false, code: None, signal: Some(9), stderr_tail: vec![] };
+        assert_eq!(exit.explain(), "The agent ended killed by signal 9.");
+        let exit = Exit { success: false, code: Some(1), signal: None, stderr_tail: vec!["node: bad option".into()] };
+        assert_eq!(exit.explain(), "The agent ended with exit code 1:\nnode: bad option");
+        let exit = Exit { success: true, code: Some(0), signal: None, stderr_tail: vec![] };
+        assert_eq!(exit.explain(), "The agent ended (with exit code 0).");
+        let mut process = spawn("deaf", std::path::Path::new("/nonexistent"), Arc::new(AtomicUsize::new(0)));
+        assert!(process.poll().is_none(), "nothing to report while it runs");
+        let exit = process.stop();
+        assert!(!exit.success);
+    }
+}

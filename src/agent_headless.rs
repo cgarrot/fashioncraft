@@ -3586,4 +3586,10 @@ impl AppLink for HeadlessSession {
     fn call(&mut self, name: &str, arguments: &Value) -> ToolResult {
         self.call_tool(name, arguments)
     }
+    /// Lists none of the tools that need the window: an agent that sees `render` tries it and
+    /// loses a round to its refusal (Phase 0 of the Pi agent chat measured one). A call that
+    /// names one anyway still gets the reason and the way around it from [`Self::call`].
+    fn offers(&mut self, tool: &agent::Tool) -> bool {
+        !WINDOW_ONLY.iter().any(|(name, _)| *name == tool.name)
+    }
 }

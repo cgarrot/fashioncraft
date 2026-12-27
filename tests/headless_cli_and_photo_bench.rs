@@ -124,6 +124,15 @@ fn headless_mcp_tools_draft_drape_check_edit_undo_picture_save_and_export() {
     ] {
         assert!(names.contains(&tool), "{tool} listed");
     }
+    // The tools that need the window are not listed here: an agent would only lose a round to
+    // their refusal. One named all the same still gets the reason and the way around it.
+    for tool in ["render", "render_settings", "grab", "style_line", "trace_on_body"] {
+        assert!(!names.contains(&tool), "{tool} needs the window: not offered headless");
+    }
+    let refused = call(&mut session, 30, "render", json!({"name": "look"}));
+    assert!(refused.is_error);
+    assert!(refused.joined_text().contains("not available in a headless session"));
+    assert!(refused.joined_text().contains("screenshot"), "and says what to use instead");
 
     let summary = json_of(&call(&mut session, 3, "scene_summary", json!({})));
     assert_eq!(summary["headless"], json!(true));

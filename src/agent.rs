@@ -995,6 +995,12 @@ pub struct LinkResponse {
 /// How the MCP server reaches the open window.
 pub trait AppLink {
     fn call(&mut self, name: &str, arguments: &Value) -> ToolResult;
+    /// Whether the agent is offered `tool`. A headless session lists none of the tools that need
+    /// the window, rather than listing tools that can only answer with an error.
+    fn offers(&mut self, tool: &Tool) -> bool {
+        let _ = tool;
+        true
+    }
 }
 
 /// Calls the open window over loopback, reading the connection file before every call.
@@ -1074,7 +1080,7 @@ pub fn handle_mcp(message: &Value, app: &mut dyn AppLink) -> Option<Value> {
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": tools().iter().map(|t| json!({
+        "tools/list" => Ok(json!({"tools": tools().iter().filter(|t| app.offers(t)).map(|t| json!({
             "name": t.name,
             "description": t.description,
             "inputSchema": t.input_schema,

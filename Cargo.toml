@@ -76,6 +76,11 @@ ureq = { version = "3", optional = true, features = ["json"] }
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", optional = true, features = ["windows-native"] }
 
+# The ACP agent's process group is ended with `killpg` (src/acp_process.rs): std has no API to
+# signal a group, and the `kill` program differs between systems. Already in the dependency tree.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # On macOS: the Assistant's keys in the keychain, and the studio's menus in macOS's own menu
 # bar (src/atelier/native_menu.rs; the objc2 versions eframe already uses, so nothing new is
 # downloaded or built twice).
