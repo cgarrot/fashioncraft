@@ -78,6 +78,13 @@ pub(super) struct AssistantUi {
     piece_dismissed: Vec<String>,
     /// What the next message carries as context (Context button): the selection as picks.
     context: Vec<ContextPick>,
+    /// The context picker is open (Context with nothing selected, or `@` in the box).
+    context_picker: bool,
+    /// The time of the frame it opened in: the click that opened it falls outside the picker's
+    /// area, and must not close it at once.
+    context_picker_at: f64,
+    /// The piece whose points, segments and lines the picker shows.
+    context_expanded: Option<String>,
     /// The next message, written while the assistant works: it goes when the turn ends.
     queued: Option<String>,
     /// Where to answer the step that asks first while its card waits, and since when (the
@@ -168,6 +175,9 @@ impl Default for AssistantUi {
             pending_note: None,
             piece_dismissed: Vec::new(),
             context: Vec::new(),
+            context_picker: false,
+            context_picker_at: 0.,
+            context_expanded: None,
             queued: None,
             asking: None,
             asked_at: None,
@@ -1520,7 +1530,7 @@ impl Atelier {
     /// **Context**: what is selected becomes part of the next message — a seam, a segment or
     /// internal line, a point, or the pieces when nothing finer is selected. Nothing selected
     /// says so.
-    fn assistant_add_context(&mut self) {
+    fn assistant_add_context(&mut self, ctx: &egui::Context) {
         let a = &self.authoring;
         let picks = context_picks(
             &self.selected_panels(),
@@ -1531,13 +1541,8 @@ impl Atelier {
             a.selection.seam.as_deref(),
         );
         if picks.is_empty() {
-            self.assistant.entries.push(Entry::Notice(
-                i18n::tr(
-                    self.prefs.language,
-                    "Select a piece, a point, a segment or a seam first, then Context.",
-                )
-                .into(),
-            ));
+            // Nothing selected: the picker names what to add.
+            self.assistant_open_context_picker(ctx);
             return;
         }
         for pick in picks {
@@ -1550,6 +1555,7 @@ impl Atelier {
 
     /// The chips of the next message's context, each with its ×; numbered as the model is told.
     fn assistant_context_chips(&mut self, ui: &mut egui::Ui) {
+        use fashioncraft::garment::seam::{BoundaryRef, Side};
         let lang = self.prefs.language;
         let mut remove = None;
         egui::ScrollArea::horizontal()
@@ -1565,14 +1571,259 @@ impl Atelier {
                     );
                     for (k, pick) in self.assistant.context.iter().enumerate() {
                         let text = format!("{} · {}", k + 1, context_label(lang, pick));
-                        if piece_chip(ui, lang, &text).is_some_and(|x| x.clicked()) {
+                        let Some(chip) = piece_chip(ui, lang, &text) else {
+                            continue;
+                        };
+                        let (clicked, hovered) = (chip.clicked(), chip.hovered());
+                        if clicked {
                             remove = Some(k);
+                        }
+                        // A segment's chip lights it up in both views, as hovering it on the
+                        // board does (a frame later).
+                        if hovered && let ContextPick::Segment { piece, segment } = pick {
+                            self.authoring.hover.set(Some(BoundaryRef {
+                                reversed: false,
+                                panel: piece.clone(),
+                                side: Side::Top,
+                                edge: Some(segment.clone()),
+                                range: [0., 1.],
+                            }));
                         }
                     }
                 });
             });
         if let Some(k) = remove {
             self.assistant.context.remove(k);
+        }
+    }
+
+    /// Opens the context picker, remembering the frame (by its time): the click that opened it
+    /// is outside the picker's area and must not close it at once.
+    fn assistant_open_context_picker(&mut self, ctx: &egui::Context) {
+        self.assistant.context_picker = true;
+        // One time for a whole frame.
+        self.assistant.context_picker_at = ctx.input(|i| i.time);
+    }
+
+    /// The context picker: every piece (its outline points, segments and lines once
+    /// opened) and every seam, a click on one adds it to the message's context. Open while
+    /// `context_picker` is; Esc, a click elsewhere or Close ends it. Hovering a segment lights
+    /// it up in the views, as hovering it on the board does.
+    fn assistant_context_picker(&mut self, ui: &mut egui::Ui, at: egui::Pos2) {
+        use fashioncraft::garment::seam::{BoundaryRef, Side};
+        let lang = self.prefs.language;
+        let template = self.project.template.clone();
+        let mut picked: Vec<ContextPick> = Vec::new();
+        // A titled row of chips; a click adds its pick.
+        fn list(
+            ui: &mut egui::Ui,
+            title: &str,
+            items: Vec<(String, ContextPick)>,
+            context: &[ContextPick],
+            picked: &mut Vec<ContextPick>,
+        ) {
+            ui.label(egui::RichText::new(title).small().weak());
+            ui.horizontal_wrapped(|ui| {
+                for (text, pick) in items {
+                    let taken = context.contains(&pick);
+                    if ui
+                        .add_enabled(!taken, egui::Button::selectable(taken, text))
+                        .clicked()
+                    {
+                        picked.push(pick);
+                    }
+                }
+            });
+        }
+        let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let opened_now = self.assistant.context_picker_at == ui.ctx().input(|i| i.time);
+        egui::Area::new(egui::Id::new("assistant.context.picker"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(340.);
+                    ui.set_min_width(260.);
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(i18n::tr(lang, "Pieces")).strong());
+                        for panel in &template.panels {
+                            ui.horizontal(|ui| {
+                                let open = self.assistant.context_expanded.as_deref()
+                                    == Some(panel.id.as_str());
+                                let toggle = ui
+                                    .selectable_label(
+                                        open,
+                                        format!("{} {}", if open { "–" } else { "▶" }, panel.name),
+                                    )
+                                    .on_hover_text(i18n::tr(lang, "Points"));
+                                if toggle.clicked() {
+                                    self.assistant.context_expanded =
+                                        if open { None } else { Some(panel.id.clone()) };
+                                }
+                                if ui
+                                    .small_button("+")
+                                    .on_hover_text(i18n::tr(lang, "Context"))
+                                    .clicked()
+                                {
+                                    picked.push(ContextPick::Piece {
+                                        piece: panel.id.clone(),
+                                    });
+                                }
+                            });
+                            if self.assistant.context_expanded.as_deref() == Some(panel.id.as_str())
+                                && let Ok(detail) =
+                                    fashioncraft::agent_ops::piece_detail(&template, &panel.id)
+                            {
+                                ui.indent(panel.id.clone(), |ui| {
+                                    let points: Vec<(String, ContextPick)> = detail["points"]
+                                        .as_array()
+                                        .into_iter()
+                                        .flatten()
+                                        .filter_map(|p| p["index"].as_u64())
+                                        .map(|k| {
+                                            (
+                                                k.to_string(),
+                                                ContextPick::Point {
+                                                    piece: panel.id.clone(),
+                                                    point: k as usize,
+                                                },
+                                            )
+                                        })
+                                        .collect();
+                                    list(
+                                        ui,
+                                        i18n::tr(lang, "Points"),
+                                        points,
+                                        &self.assistant.context,
+                                        &mut picked,
+                                    );
+                                    let segments: Vec<(String, ContextPick)> = detail["segments"]
+                                        .as_array()
+                                        .into_iter()
+                                        .flatten()
+                                        .filter_map(|e| e["id"].as_str())
+                                        .map(|id| {
+                                            (
+                                                id.to_owned(),
+                                                ContextPick::Segment {
+                                                    piece: panel.id.clone(),
+                                                    segment: id.to_owned(),
+                                                },
+                                            )
+                                        })
+                                        .collect();
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(i18n::tr(lang, "Segments"))
+                                                .small()
+                                                .weak(),
+                                        );
+                                        for (text, pick) in segments {
+                                            let taken = self.assistant.context.contains(&pick);
+                                            let button = ui.add_enabled(
+                                                !taken,
+                                                egui::Button::selectable(taken, text),
+                                            );
+                                            if button.clicked() {
+                                                picked.push(pick.clone());
+                                            }
+                                            if button.hovered()
+                                                && let ContextPick::Segment { piece, segment } =
+                                                    &pick
+                                            {
+                                                // Lights up in both views, a frame later, as a hover on the board does.
+                                                self.authoring.hover.set(Some(BoundaryRef {
+                                                    reversed: false,
+                                                    panel: piece.clone(),
+                                                    side: Side::Top,
+                                                    edge: Some(segment.clone()),
+                                                    range: [0., 1.],
+                                                }));
+                                            }
+                                        }
+                                    });
+                                    let lines: Vec<(String, ContextPick)> =
+                                        detail["internal_lines"]
+                                            .as_array()
+                                            .into_iter()
+                                            .flatten()
+                                            .filter_map(|l| l["id"].as_str())
+                                            .map(|id| {
+                                                (
+                                                    id.to_owned(),
+                                                    ContextPick::Segment {
+                                                        piece: panel.id.clone(),
+                                                        segment: id.to_owned(),
+                                                    },
+                                                )
+                                            })
+                                            .collect();
+                                    if !lines.is_empty() {
+                                        list(
+                                            ui,
+                                            i18n::tr(lang, "Internal lines"),
+                                            lines,
+                                            &self.assistant.context,
+                                            &mut picked,
+                                        );
+                                    }
+                                });
+                            }
+                        }
+                        ui.label(egui::RichText::new(i18n::tr(lang, "Seams")).strong());
+                        ui.horizontal_wrapped(|ui| {
+                            for seam in fashioncraft::agent_ops::describe_seams(&template, None) {
+                                let id = seam["id"].as_str().unwrap_or("").to_owned();
+                                let sides = |key: &str| {
+                                    seam[key]
+                                        .as_array()
+                                        .map(|a| {
+                                            a.iter()
+                                                .filter_map(Value::as_str)
+                                                .collect::<Vec<_>>()
+                                                .join(", ")
+                                        })
+                                        .unwrap_or_default()
+                                };
+                                let pick = ContextPick::Seam { seam: id.clone() };
+                                let taken = self.assistant.context.contains(&pick);
+                                let text = format!("{} {id}", i18n::tr(lang, "seam"));
+                                if ui
+                                    .add_enabled(!taken, egui::Button::selectable(taken, text))
+                                    .on_hover_text(format!("{} ↔ {}", sides("a"), sides("b")))
+                                    .clicked()
+                                {
+                                    picked.push(pick);
+                                }
+                            }
+                        });
+                        if ui.button(i18n::tr(lang, "Close")).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        let area = ui
+            .ctx()
+            .memory(|m| m.area_rect(egui::Id::new("assistant.context.picker")));
+        if let Some(area) = area
+            && !opened_now
+            && ui.input(|i| i.pointer.any_click())
+            && ui
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| !area.contains(p))
+        {
+            close = true;
+        }
+        for pick in picked {
+            if !self.assistant.context.contains(&pick) {
+                self.assistant.context.push(pick);
+            }
+        }
+        self.assistant.context.truncate(MAX_CONTEXT);
+        if close {
+            self.assistant.context_picker = false;
+            self.assistant.context_expanded = None;
         }
     }
 
@@ -1617,6 +1868,8 @@ impl Atelier {
         self.assistant.queued = None;
         self.assistant.log = None;
         self.assistant.context.clear();
+        self.assistant.context_picker = false;
+        self.assistant.context_expanded = None;
         self.acp_new_conversation();
     }
 
@@ -3559,6 +3812,18 @@ impl Atelier {
                             })
                             .inner;
                         super::demo::mark(ui.ctx(), "assistant.input", field.rect);
+                        // `@` typed at the end of the box, at its start or after a space
+                        // (a mention, not the middle of an address), opens the context
+                        // picker and goes; while it works, nothing opens.
+                        let mention = self
+                            .assistant
+                            .input
+                            .strip_suffix('@')
+                            .is_some_and(|before| before.is_empty() || before.ends_with(char::is_whitespace));
+                        if field.has_focus() && mention && !busy {
+                            self.assistant.input.pop();
+                            self.assistant_open_context_picker(ui.ctx());
+                        }
                         ui.horizontal(|ui| {
                             let attach = ui
                                 .add(|ui: &mut egui::Ui| {
@@ -3596,8 +3861,12 @@ impl Atelier {
                                     "Add what is selected to this message's context: a piece, a \
                                      point, a segment or a seam",
                                 ));
+                            let context_at = context.rect.left_bottom() + egui::vec2(0., 4.);
                             if context.clicked() {
-                                self.assistant_add_context();
+                                self.assistant_add_context(ui.ctx());
+                            }
+                            if self.assistant.context_picker {
+                                self.assistant_context_picker(ui, context_at);
                             }
                             // An agent reads pictures: the view as the window shows it goes with
                             // the next message.
@@ -5232,7 +5501,7 @@ mod tests {
         super::workspace::style(&ctx);
         let mut output = ctx.run_ui(Default::default(), |_| {});
         output.textures_delta.clear();
-        for mark in ["✓", "✗", "…", "•"] {
+        for mark in ["✓", "✗", "…", "•", "▶", "–"] {
             let font = eframe::egui::FontId::proportional(13.);
             assert!(
                 ctx.fonts_mut(|f| f.has_glyphs(&font, mark)),

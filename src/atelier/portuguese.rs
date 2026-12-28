@@ -5447,9 +5447,8 @@ pub(super) fn portuguese(text: &str) -> Option<&'static str> {
         "Add what is selected to this message's context: a piece, a point, a segment or a seam" => {
             "Adicione o que está selecionado ao contexto desta mensagem: uma peça, um ponto, um segmento ou uma costura"
         }
-        "Select a piece, a point, a segment or a seam first, then Context." => {
-            "Selecione antes uma peça, um ponto, um segmento ou uma costura, depois Contexto."
-        }
+        "Segments" => "Segmentos",
+        "Internal lines" => "Linhas internas",
         "(mirror)" => "(espelho)",
         "(copy)" => "(cópia)",
         "Copy of {}" => "Cópia de {}",

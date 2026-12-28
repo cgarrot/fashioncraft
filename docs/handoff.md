@@ -1,5 +1,25 @@
 # Repository handoff
 
+## The context picker, `@` in the box, and a segment's chip lighting it up (`feature/assistant-context-picker`) — 28 December 2026
+
+- **What changed:** Context with nothing selected opens a picker instead of a notice, and `@`
+  typed at the end of the message box opens it too (the `@` goes). The picker (`assistant_context_picker`:
+  an `egui::Area` under the button, in Foreground order, closed by Esc, a click elsewhere —
+  not the click that opened it — or Close) lists every piece — `+` adds the piece, a click opens it: its outline points, its
+  segments by the names the board gives them, its internal lines — and every seam (its two
+  sides on hover); a click adds the pick (what is already in the context is shown taken and
+  cannot be added twice), the list stays open for more. Hovering a segment's chip, in the picker
+  or above the box, sets the shared hover (`authoring.hover.set`) with that edge's `BoundaryRef`,
+  so both views light it up a frame later, as hovering it on the board does (an internal line
+  lights up in the 2D view; the 3D view draws seam edges only). New chat closes
+  the picker.
+- **Measured:** the panel's 69 unit tests (the picker itself needs a window: not exercised
+  live), the strict i18n check (two new strings: "Segments", "Internal lines"), `cargo fmt
+  --check` clean.
+- **Known limits:** the picker shows a piece's whole outline; a piece with very many points makes
+  a long row (it wraps). Points and seams are not lit on hover (the shared hover knows edges
+  only). `@` is recognised only at the end of the box.
+
 ## The message's context as numbered chips (`feature/assistant-context-picks` from `fcc3a45`) — 28 December 2026
 
 - **What changed:** **Context** beside the Assistant's message box, for every connection: what
