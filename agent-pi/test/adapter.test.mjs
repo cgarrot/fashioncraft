@@ -467,3 +467,33 @@ test("systemPrompt tolerates a bare {type, text} content block, plus _meta.syste
   assert.ok(appended[host].includes("META-APPENDED"));
   assert.ok(appended.findIndex((a) => a.endsWith("INSTRUCTIONS.md")) < host, "host prompt still goes last");
 });
+
+test("a project's history holds only its conversations, and a new session is recorded under its project", { timeout: 15_000 }, async (t) => {
+  const f = fixture(t);
+  const { dir, work, call } = f;
+  fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
+  const file = (name, id) => {
+    const p = path.join(dir, "sessions", name);
+    fs.writeFileSync(p, [{ type: "session", version: 3, id, cwd: work }].map((r) => JSON.stringify(r)).join("\n") + "\n");
+    return p;
+  };
+  fs.writeFileSync(path.join(dir, "acp-sessions.json"), JSON.stringify({
+    a: { pi: "pa", file: file("pa.jsonl", "pa"), app: "fashioncraft", cwd: work, project: "/designs/dress.fcraft", title: "Dress", last: "2026-12-28T10:00:00.000Z" },
+    b: { pi: "pb", file: file("pb.jsonl", "pb"), app: "fashioncraft", cwd: work, project: "/designs/coat.fcraft", title: "Coat", last: "2026-12-28T11:00:00.000Z" },
+    none: { pi: "pn", file: file("pn.jsonl", "pn"), app: "fashioncraft", cwd: work, title: "Older app", last: "2026-12-28T09:00:00.000Z" },
+  }));
+  await call("initialize", { protocolVersion: 1 });
+  const all = await call("history", {});
+  assert.deepEqual(all.result.sessions.map((s) => s.sessionId).sort(), ["a", "b", "none"]);
+  const dress = await call("history", { project: "/designs/dress.fcraft" });
+  assert.deepEqual(dress.result.sessions.map((s) => [s.sessionId, s.title, s.project]), [["a", "Dress", "/designs/dress.fcraft"]]);
+  const nothing = await call("history", { project: "/designs/other.fcraft" });
+  assert.deepEqual(nothing.result.sessions, []);
+  // A new session is recorded under the project the app names.
+  const opened = await call("session/new", { cwd: work, mcpServers: [], _meta: { project: "/designs/skirt.fcraft" } });
+  assert.equal(opened.result.sessionId.includes("-"), true);
+  const index = JSON.parse(fs.readFileSync(path.join(dir, "acp-sessions.json"), "utf8"));
+  assert.equal(index[opened.result.sessionId].project, "/designs/skirt.fcraft");
+  const skirt = await call("history", { project: "/designs/skirt.fcraft" });
+  assert.deepEqual(skirt.result.sessions.map((s) => s.sessionId), [opened.result.sessionId]);
+});

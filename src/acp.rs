@@ -69,6 +69,15 @@ pub struct PermissionOption {
     pub kind: String,
 }
 
+/// A past conversation the agent kept (an adapter extension, `history`): its id at the agent,
+/// the first line of the message that began it, when it was last used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conversation {
+    pub session_id: String,
+    pub title: String,
+    pub last: String,
+}
+
 /// A picture sent with a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
@@ -455,6 +464,8 @@ pub enum Event {
         reason: String,
         error: bool,
     },
+    /// The conversations the agent kept, newest first ([`Session::history`]).
+    History(Vec<Conversation>),
     /// A message the person sent, replayed by an agent that resumed its session.
     User(String),
     ConfigOptions(Vec<ConfigOption>),
@@ -500,6 +511,7 @@ enum Expected {
     Prompt,
     Steer,
     Config(String),
+    History,
 }
 
 #[derive(Debug)]
@@ -613,6 +625,7 @@ impl Session {
         mcp_servers: &[Value],
         system_prompt: Option<&str>,
         resume: Option<&str>,
+        project: Option<&str>,
     ) -> Result<Value, String> {
         if self.state != State::Starting || self.agent.is_empty() {
             return Err("The agent is not initialized yet".into());
@@ -631,7 +644,28 @@ impl Session {
         if let Some(id) = resume {
             params["sessionId"] = json!(id);
         }
-        Ok(self.request(method, params, None))
+        // The project the conversation belongs to, as the FashionCraft adapter keeps it: what
+        // `history` filters by.
+        let meta = project.map(|project| json!({"project": project}));
+        Ok(self.request(method, params, meta))
+    }
+
+    /// Asks the adapter for the conversations it kept for `project` (newest first): an extension
+    /// of ACP, answered with [`Event::History`]. Needs the agent, not a session.
+    pub fn history(&mut self, project: Option<&str>) -> Result<Value, String> {
+        if self.agent.is_empty() {
+            return Err("The agent is not initialized yet".into());
+        }
+        // An empty project would be no filter at all: every project's conversations.
+        if project == Some("") {
+            return Err("A project without a file has no conversation of its own".into());
+        }
+        self.expecting.push((self.next_id + 1, Expected::History));
+        let mut params = json!({"limit": 50});
+        if let Some(project) = project {
+            params["project"] = json!(project);
+        }
+        Ok(self.request("history", params, None))
     }
 
     /// Sends the person's message: Ready → InTurn. A picture goes as an image block.
@@ -792,6 +826,30 @@ impl Session {
                             "The agent could not be told this while it works: {message}"
                         )));
                     }
+                    (Expected::History, Ok(result)) => {
+                        let conversations = result
+                            .get("sessions")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|s| {
+                                Some(Conversation {
+                                    session_id: s.get("sessionId")?.as_str()?.to_owned(),
+                                    title: s
+                                        .get("title")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_owned(),
+                                    last: s
+                                        .get("last")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_owned(),
+                                })
+                            })
+                            .collect();
+                        events.push(Event::History(conversations));
+                    }
                     (Expected::Config(_), Ok(result)) => {
                         // The complete snapshot confirms the change; the `_meta` says the agent
                         // as it is now.
@@ -801,6 +859,11 @@ impl Session {
                         if let Some(meta) = result.get("_meta").filter(|m| m.is_object()) {
                             events.push(Event::Meta(meta.clone()));
                         }
+                    }
+                    (Expected::History, Err((_, message))) => {
+                        events.push(Event::Notice(format!(
+                            "The agent could not list its conversations: {message}"
+                        )));
                     }
                     (Expected::Config(_), Err((_, message))) => {
                         events.push(Event::Notice(format!(
@@ -842,7 +905,15 @@ impl Session {
                 self.thought_at = Some(self.thought_at.unwrap_or(now));
                 self.thought.push_str(&text);
             }
-            Incoming::UserText { text } => events.push(Event::User(text)),
+            Incoming::UserText { text } => {
+                // A message of the person's ends the stretch of text (a replayed conversation
+                // alternates them): the answer that follows is a stretch of its own.
+                events.append(&mut self.take_text());
+                if self.tools.is_empty() {
+                    events.append(&mut self.take_thought(now));
+                }
+                events.push(Event::User(text));
+            }
             Incoming::Tool {
                 id,
                 status,
@@ -1165,6 +1236,7 @@ mod tests {
                 "/work",
                 &[json!({"name": "fashioncraft", "command": "fashioncraft-cli", "args": ["mcp", "--chat"]})],
                 Some("note"),
+                None,
                 None,
             )
             .unwrap();
@@ -1672,7 +1744,7 @@ mod tests {
             },
             t0(),
         );
-        session.open("/work", &[], None, None).unwrap();
+        session.open("/work", &[], None, None, None).unwrap();
         let events = session.handle_at(
             Incoming::Reply {
                 id: 2,
@@ -1755,7 +1827,7 @@ mod tests {
     fn a_session_that_cannot_open_fails_and_a_stale_reply_is_not_ours() {
         let mut session = Session::new();
         assert!(
-            session.open("/", &[], None, None).is_err(),
+            session.open("/", &[], None, None, None).is_err(),
             "not initialized"
         );
         session.initialize("fashioncraft", "0.2.9");
@@ -1810,7 +1882,7 @@ mod tests {
             t0(),
         );
         let load = session
-            .open("/work", &[], Some("note"), Some("pi-7"))
+            .open("/work", &[], Some("note"), Some("pi-7"), None)
             .unwrap();
         assert_eq!(load["method"], "session/load");
         assert_eq!(load["params"]["sessionId"], "pi-7");
@@ -1825,6 +1897,26 @@ mod tests {
         assert_eq!(
             session.handle_at(chunk("Skirt drafted."), t0()),
             vec![Event::Text("Skirt drafted.".into())]
+        );
+        // The next message of the person's ends that answer: what waits goes, and the answer
+        // that follows opens a stretch of its own (in place of growing the first one).
+        assert!(session.handle_at(chunk(" With a waist."), t0()).is_empty());
+        assert_eq!(
+            session.handle_at(
+                Incoming::UserText {
+                    text: "And a collar.".into()
+                },
+                t0()
+            ),
+            vec![
+                Event::TextAppend(" With a waist.".into()),
+                Event::User("And a collar.".into())
+            ]
+        );
+        assert_eq!(
+            session.handle_at(chunk("Collar added."), t0()),
+            vec![Event::Text("Collar added.".into())],
+            "another answer, not a part of the first"
         );
         // A card the replay opened and never closed is closed before the session is Ready.
         session.handle_at(tool_call("c5", SCENE, json!({})), t0());
@@ -1864,7 +1956,7 @@ mod tests {
             json!({"name": "fashioncraft", "command": "/bin/fashioncraft-cli", "args": ["mcp", "--chat"], "env": {"A": "1"}}),
         ];
         let new = session
-            .open("/work", &servers, Some("FashionCraft: …"), None)
+            .open("/work", &servers, Some("FashionCraft: …"), None, None)
             .unwrap();
         assert_eq!(new["method"], "session/new");
         assert_eq!(new["params"]["cwd"], "/work");
@@ -1873,10 +1965,102 @@ mod tests {
             new["params"]["systemPrompt"],
             json!({"mode": "append", "content": [{"type": "text", "text": "FashionCraft: …"}]})
         );
-        let load = session.open("/work", &servers, None, Some("pi-1")).unwrap();
+        let load = session
+            .open("/work", &servers, None, Some("pi-1"), None)
+            .unwrap();
         assert_eq!(load["method"], "session/load");
         assert_eq!(load["params"]["sessionId"], "pi-1");
         assert!(load["params"].get("systemPrompt").is_none());
+        // The project goes in the request's metadata, for the adapter's history.
+        let mut again = Session::new();
+        again.initialize("fashioncraft", "0.2.9");
+        again.handle_at(
+            Incoming::Reply {
+                id: 1,
+                result: Ok(json!({"agentInfo": {"title": "Pi (fashioncraft)"}})),
+            },
+            t0(),
+        );
+        let with_project = again
+            .open(
+                "/work",
+                &[],
+                None,
+                Some("pi-1"),
+                Some("/designs/dress.fcraft"),
+            )
+            .unwrap();
+        assert_eq!(
+            with_project["params"]["_meta"]["project"],
+            "/designs/dress.fcraft"
+        );
+        assert!(
+            with_project.get("_meta").is_none(),
+            "ACP keeps a request's metadata inside params"
+        );
+        let fresh = again
+            .open("/work", &[], None, None, Some("/designs/dress.fcraft"))
+            .unwrap();
+        assert_eq!(fresh["params"]["_meta"]["project"], "/designs/dress.fcraft");
+        // The adapter's history: the agent's, not a session's; it needs the agent known.
+        let mut stranger = Session::new();
+        assert!(stranger.history(None).is_err(), "no agent yet");
+        stranger.initialize("fashioncraft", "0.2.9");
+        stranger.handle_at(
+            Incoming::Reply {
+                id: 1,
+                result: Ok(json!({"agentInfo": {"title": "Pi (fashioncraft)"}})),
+            },
+            t0(),
+        );
+        assert!(
+            stranger.history(None).is_ok(),
+            "the agent known, no session yet"
+        );
+        assert!(
+            stranger.history(Some("")).is_err(),
+            "a project without a file has no conversation of its own"
+        );
+        again.handle_at(
+            Incoming::Reply {
+                id: 2,
+                result: Ok(json!({"sessionId": "pi-2"})),
+            },
+            t0(),
+        );
+        let history = again.history(Some("/designs/dress.fcraft")).unwrap();
+        assert_eq!(history["method"], "history");
+        assert_eq!(
+            history["params"],
+            json!({"limit": 50, "project": "/designs/dress.fcraft"})
+        );
+        let events = again.handle_at(
+            Incoming::Reply {
+                id: history["id"].as_u64().unwrap(),
+                result: Ok(json!({"sessions": [
+                    {"sessionId": "pi-2", "title": "Draft a dress", "last": "2026-12-28T10:00:00.000Z", "project": "/designs/dress.fcraft"},
+                    {"sessionId": "pi-1", "title": "", "last": "2026-12-27T09:00:00.000Z"},
+                    {"title": "no id: skipped"}
+                ]})),
+            },
+            t0(),
+        );
+        assert_eq!(
+            events,
+            vec![Event::History(vec![
+                Conversation {
+                    session_id: "pi-2".into(),
+                    title: "Draft a dress".into(),
+                    last: "2026-12-28T10:00:00.000Z".into()
+                },
+                Conversation {
+                    session_id: "pi-1".into(),
+                    title: String::new(),
+                    last: "2026-12-27T09:00:00.000Z".into()
+                },
+            ])]
+        );
+        assert_eq!(again.state(), State::Ready, "a history changes nothing");
         session.handle_at(
             Incoming::Reply {
                 id: 3,

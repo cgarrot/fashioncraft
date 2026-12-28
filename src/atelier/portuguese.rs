@@ -5449,6 +5449,12 @@ pub(super) fn portuguese(text: &str) -> Option<&'static str> {
         }
         "Segments" => "Segmentos",
         "Internal lines" => "Linhas internas",
+        "Past conversations" => "Conversas anteriores",
+        "No conversation of this project yet" => "Ainda nenhuma conversa deste projeto",
+        "A conversation" => "Uma conversa",
+        "The project's conversation could not be resumed: this message starts a new one." => {
+            "A conversa do projeto não pôde ser retomada: esta mensagem inicia uma nova."
+        }
         "(mirror)" => "(espelho)",
         "(copy)" => "(cópia)",
         "Copy of {}" => "Cópia de {}",

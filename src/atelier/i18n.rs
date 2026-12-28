@@ -1612,6 +1612,9 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Back to before this message" => "Volver a antes de este mensaje",
         "Connected to" => "Conectado a",
         "Context" => "Contexto",
+        "Past conversations" => "Conversaciones anteriores",
+        "No conversation of this project yet" => "Aún ninguna conversación de este proyecto",
+        "A conversation" => "Una conversación",
         "Segments" => "Segmentos",
         "Internal lines" => "Líneas internas",
         "segment" => "segmento",
@@ -2855,6 +2858,9 @@ fn spanish(text: &str) -> Option<&'static str> {
         }
         "Copy conversation" => "Copiar la conversación",
         "Conversation copied" => "Conversación copiada",
+        "The project's conversation could not be resumed: this message starts a new one." => {
+            "La conversación del proyecto no se pudo retomar: este mensaje inicia una nueva."
+        }
         "Reading a piece" => "Leyendo una pieza",
         "Selecting" => "Seleccionando",
         "Creating a piece" => "Creando una pieza",
