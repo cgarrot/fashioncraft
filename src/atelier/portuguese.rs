@@ -5450,6 +5450,8 @@ pub(super) fn portuguese(text: &str) -> Option<&'static str> {
         "Select a piece, a point, a segment or a seam first, then Context." => {
             "Selecione antes uma peça, um ponto, um segmento ou uma costura, depois Contexto."
         }
+        "Segments" => "Segmentos",
+        "Internal lines" => "Linhas internas",
         "(mirror)" => "(espelho)",
         "(copy)" => "(cópia)",
         "Copy of {}" => "Cópia de {}",

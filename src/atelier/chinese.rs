@@ -3550,6 +3550,8 @@ pub(super) fn chinese(text: &str) -> Option<&'static str> {
         "Select a piece, a point, a segment or a seam first, then Context." => {
             "请先选择裁片、点、线段或缝，再点击「上下文」。"
         }
+        "Segments" => "线段",
+        "Internal lines" => "内部线",
         "VIEWPORT DISPLAY" => "视口显示",
         "Anti-aliasing" => "抗锯齿",
         "Off" => "关",

@@ -1612,6 +1612,8 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Back to before this message" => "Volver a antes de este mensaje",
         "Connected to" => "Conectado a",
         "Context" => "Contexto",
+        "Segments" => "Segmentos",
+        "Internal lines" => "Líneas internas",
         "segment" => "segmento",
         "Add what is selected to this message's context: a piece, a point, a segment or a seam" => {
             "Añade lo seleccionado al contexto de este mensaje: una pieza, un punto, un segmento \
