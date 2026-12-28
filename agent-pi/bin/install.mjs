@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // install.mjs — writes the launcher for FashionCraft's Pi ACP agent and sets up the isolated Pi
-// agent dir (copies models.json, models-store.json and auth.json from ~/.pi/agent, mode 0600).
+// agent dir (copies models.json, models-store.json and auth.json from ~/.pi/agent and the default
+// model of its settings.json, mode 0600; never its packages or extensions).
 //
 //   node agent-pi/bin/install.mjs [--dir <agent dir>] [--bin <launcher dir>] [--profile <name>]
 //                                 [--generic] [--no-logins]
@@ -47,9 +48,13 @@ function parseArgs(argv) {
 
 /** The app's per-user agent dir, used when the app does not pass FASHIONCRAFT_ACP_DIR. */
 export function defaultAgentDir(platform = process.platform, env = process.env, home = os.homedir()) {
-  if (platform === "darwin") return path.join(home, "Library", "Application Support", "FashionCraft", "pi-agent");
-  if (platform === "win32") return path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "FashionCraft", "pi-agent");
-  return path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "fashioncraft", "pi-agent");
+  // The folder the app's Assistant opens: FashionCraft's session folder (under
+  // FASHIONCRAFT_DATA_DIR when the app is given one), then `pi-agent`.
+  const session = env.FASHIONCRAFT_DATA_DIR ? path.join(env.FASHIONCRAFT_DATA_DIR, "session")
+    : platform === "darwin" ? path.join(home, "Library", "Application Support", "FashionCraft", "session")
+    : platform === "win32" ? path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "FashionCraft", "session")
+    : path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "fashioncraft", "session");
+  return path.join(session, "pi-agent");
 }
 
 /** Find `pi` the way a desktop app's PATH would not: PATH first, then the usual install folders. */
@@ -87,12 +92,17 @@ export function launcherScript({ node, pi, adapter, profile, agentDir, generic }
     lines.push(
       "# Portable launcher: node and pi are resolved at run time (a desktop app does not read your shell's PATH).",
       "export FASHIONCRAFT_ACP_PROFILE=\"${FASHIONCRAFT_ACP_PROFILE:-" + profile + "}\"",
+      // The app's session folder, then pi-agent: where the Assistant's agent lives (defaultAgentDir).
       "if [ -z \"$FASHIONCRAFT_ACP_DIR\" ]; then",
-      "  case \"$(uname -s)\" in",
-      "    Darwin) FASHIONCRAFT_ACP_DIR=\"$HOME/Library/Application Support/FashionCraft/pi-agent\" ;;",
-      "    MINGW*|MSYS*|CYGWIN*) FASHIONCRAFT_ACP_DIR=\"${LOCALAPPDATA:-$HOME/AppData/Local}/FashionCraft/pi-agent\" ;;",
-      "    *) FASHIONCRAFT_ACP_DIR=\"${XDG_DATA_HOME:-$HOME/.local/share}/fashioncraft/pi-agent\" ;;",
-      "  esac",
+      "  if [ -n \"$FASHIONCRAFT_DATA_DIR\" ]; then",
+      "    FASHIONCRAFT_ACP_DIR=\"$FASHIONCRAFT_DATA_DIR/session/pi-agent\"",
+      "  else",
+      "    case \"$(uname -s)\" in",
+      "      Darwin) FASHIONCRAFT_ACP_DIR=\"$HOME/Library/Application Support/FashionCraft/session/pi-agent\" ;;",
+      "      MINGW*|MSYS*|CYGWIN*) FASHIONCRAFT_ACP_DIR=\"${LOCALAPPDATA:-$HOME/AppData/Local}/FashionCraft/session/pi-agent\" ;;",
+      "      *) FASHIONCRAFT_ACP_DIR=\"${XDG_DATA_HOME:-$HOME/.local/share}/fashioncraft/session/pi-agent\" ;;",
+      "    esac",
+      "  fi",
       "fi",
       "export FASHIONCRAFT_ACP_DIR",
       "for d in \"$HOME/.nvm/versions/node\"/*/bin /opt/homebrew/bin /usr/local/bin \"$HOME/.local/bin\" \"$HOME/.volta/bin\" \"$HOME/.bun/bin\"; do",
@@ -150,6 +160,18 @@ export function install(options = {}) {
         copied.push(name);
       } catch { /* not present */ }
     }
+    // The person's default model goes along, and nothing else of their settings (never their
+    // packages or extensions): without it Pi answers with the first provider it holds a login
+    // for, which may not be the one they use.
+    try {
+      const theirs = JSON.parse(fs.readFileSync(path.join(home, ".pi", "agent", "settings.json"), "utf8"));
+      if (typeof theirs.defaultProvider === "string" && theirs.defaultProvider && typeof theirs.defaultModel === "string" && theirs.defaultModel) {
+        const dst = path.join(agentDir, "settings.json");
+        fs.writeFileSync(dst, JSON.stringify({ defaultProvider: theirs.defaultProvider, defaultModel: theirs.defaultModel }, null, 1) + "\n", { mode: 0o600 });
+        fs.chmodSync(dst, 0o600);
+        copied.push("settings.json (default model)");
+      }
+    } catch { /* no settings, or no default to take */ }
   }
   fs.mkdirSync(binDir, { recursive: true });
   const scriptPath = path.join(binDir, "fashioncraft-acp");

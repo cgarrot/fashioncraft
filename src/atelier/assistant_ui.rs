@@ -1,6 +1,8 @@
 //! Window › Assistant: a chat with Claude, ChatGPT, Gemini or a local model that works in the
 //! open project. The conversation runs on its own thread (see `fashioncraft::assistant`); its
 //! tools run here, on the window's queue, like an MCP client's (see `agent_hub`).
+#[path = "assistant_acp.rs"]
+mod acp;
 #[path = "antigravity_cli.rs"]
 mod antigravity_cli;
 #[path = "claude_cli.rs"]
@@ -95,6 +97,9 @@ pub(super) struct AssistantUi {
     always: std::collections::HashSet<(String, Kind)>,
     /// This conversation's log in the session folder (assistant-logs/), once it has begun.
     log: Option<PathBuf>,
+    /// The agent (Pi through its ACP adapter) while it runs for this conversation: None until
+    /// the first message and once it ended (`acp`).
+    acp: Option<acp::AcpChat>,
 }
 
 /// A conversation's usage, added up from each request's report.
@@ -170,6 +175,7 @@ impl Default for AssistantUi {
             settings_jump: None,
             always: Default::default(),
             log: None,
+            acp: None,
         }
     }
 }
@@ -181,6 +187,8 @@ enum Entry {
     /// The pieces the next message is about (its "This piece" chip), by name.
     About(Vec<String>),
     Model(String),
+    /// The agent's reasoning (ACP): dim, apart from what it says to the person.
+    Thought(String),
     Tool {
         name: String,
         detail: String,
@@ -419,6 +427,76 @@ impl Transport for Http {
     }
 }
 
+/// What the panel does with a step of the Assistant's agent before it runs.
+pub(super) enum StepGate {
+    /// It runs.
+    Free,
+    /// It is refused: the message says why, for the agent.
+    Refused(String),
+    /// It waits for the person's answer on its card: true runs it, false refuses it.
+    Ask(mpsc::Receiver<bool>),
+}
+
+/// The decision for a step of the Assistant's agent, from the permissions alone: looking is
+/// free; what Settings › Permissions sets to Never is refused; what it sets to Ask first waits,
+/// unless the person allowed that kind always in this project (or an evaluation runs, which
+/// answers its own steps).
+fn gate_decision(
+    tool: &str,
+    arguments: &Value,
+    permissions: &super::settings::Permissions,
+    always_allowed: bool,
+    evaluating: bool,
+) -> Result<bool, String> {
+    use super::settings::Permission;
+    let kind = Kind::of(tool, arguments);
+    match kind.permission(permissions) {
+        Permission::Free => Ok(true),
+        Permission::Never => Err(format!(
+            "Not allowed: the person set \"{}\" to Never in the Assistant's Settings › \
+             Permissions. Do not try it another way; say what you would have done.",
+            kind.asking()
+        )),
+        Permission::Ask => Ok(always_allowed || evaluating),
+    }
+}
+
+impl Atelier {
+    /// Whether a step of the Assistant's agent runs now, is refused, or waits for the person
+    /// (`agent_hub` asks for each step that comes through the chat's own endpoint).
+    pub(super) fn assistant_gate_step(&mut self, tool: &str, arguments: &Value) -> StepGate {
+        let always = self
+            .assistant
+            .always
+            .contains(&(self.assistant_project_key(), Kind::of(tool, arguments)));
+        let decision = gate_decision(
+            tool,
+            arguments,
+            &self.prefs.ai.permissions,
+            always,
+            self.assistant_eval_running(),
+        );
+        match decision {
+            Ok(true) => StepGate::Free,
+            Err(why) => StepGate::Refused(why),
+            Ok(false) => {
+                // The conversation's log, as the other providers' steps that ask first.
+                self.assistant_log(json!({"asks_first": tool}));
+                let (answer, receive) = mpsc::channel();
+                self.assistant.entries.push(Entry::Asked {
+                    kind: Kind::of(tool, arguments),
+                    detail: asked_detail(tool, arguments)
+                        .unwrap_or_else(|| self.assistant_step_detail(arguments)),
+                    answer: None,
+                });
+                self.assistant.asking = Some(answer);
+                self.assistant.asked_at = Some(std::time::Instant::now());
+                StepGate::Ask(receive)
+            }
+        }
+    }
+}
+
 /// Runs one tool on the window's queue and waits for it.
 fn run_in_window(
     sender: &mpsc::Sender<Job>,
@@ -434,6 +512,7 @@ fn run_in_window(
         reply,
         from: "Assistant",
         state: state.clone(),
+        chat: false,
     };
     if sender.send(job).is_err() {
         return ToolResult::error("FashionCraft is closing");
@@ -1063,6 +1142,8 @@ impl Atelier {
 
     /// Takes what the turn's thread reported.
     fn assistant_updates(&mut self, ctx: &egui::Context) {
+        // The agent's messages first: a turn of its own ends the same way as a thread's.
+        self.acp_poll(ctx);
         let Some(worker) = &self.assistant.worker else {
             return;
         };
@@ -1264,9 +1345,13 @@ impl Atelier {
             // The selection the assistant leaves is not the person's: no chip for it.
             self.assistant.piece_dismissed = self.selected_panels();
         }
-        // The message written while it worked goes now; after a failure it goes back into the
-        // box instead, so it is not lost.
-        if self.assistant.worker.is_none()
+        self.assistant_send_queued(ctx);
+    }
+
+    /// The message written while the assistant worked goes now, once nothing runs; after a
+    /// failure it goes back into the box instead, so it is not lost.
+    fn assistant_send_queued(&mut self, ctx: &egui::Context) {
+        if !self.assistant_busy()
             && let Some(next) = self.assistant.queued.take()
         {
             let failed = matches!(self.assistant.entries.last(), Some(Entry::Problem(_)));
@@ -1274,7 +1359,7 @@ impl Atelier {
             if !failed {
                 self.assistant_send(ctx);
             }
-            self.assistant.input = if self.assistant.worker.is_some() {
+            self.assistant.input = if self.assistant_busy() {
                 typed
             } else if typed.trim().is_empty() {
                 next
@@ -1303,6 +1388,7 @@ impl Atelier {
         self.assistant.pending_note = None;
         self.assistant.queued = None;
         self.assistant.log = None;
+        self.acp_new_conversation();
     }
 
     /// Puts the project back as it was before the message at `at` in the chat (an undo
@@ -1563,8 +1649,7 @@ impl Atelier {
 
     fn assistant_send(&mut self, ctx: &egui::Context) {
         let mut text = self.assistant.input.trim().to_owned();
-        if (text.is_empty() && self.assistant.pending.is_empty()) || self.assistant.worker.is_some()
-        {
+        if (text.is_empty() && self.assistant.pending.is_empty()) || self.assistant_busy() {
             return;
         }
         // Files without words: words in the person's language, as far as it can be told.
@@ -1701,6 +1786,8 @@ impl Atelier {
                 pieces.join(", ")
             )
         });
+        // An agent is told these once, at its session's opening (it keeps the conversation).
+        let opening_for_agent = opening.clone();
         let note = opening
             .into_iter()
             .map(Some)
@@ -1711,6 +1798,11 @@ impl Atelier {
             text = fashioncraft::assistant::with_note(&text, note);
         }
         self.assistant.input.clear();
+        if settings.provider.is_agent() {
+            // The agent keeps the conversation and runs the tools itself: it is shown, not driven.
+            self.acp_send(ctx, &text, &attached, &opening_for_agent);
+            return;
+        }
         let (updates, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let permissions = self.prefs.ai.permissions.clone();
@@ -1833,6 +1925,53 @@ impl Atelier {
             ui.painter().circle_filled(dot.center(), 3.5, colour);
             ui.add(egui::Label::new(egui::RichText::new(text).size(12.).weak()).wrap());
         });
+        if provider.is_agent() {
+            // The agent brings its own model and login: there is nothing to type here.
+            settings_row(ui, tr("Found"), |ui| {
+                let found = match fashioncraft::acp_process::programs_cached() {
+                    Ok(programs) => format!(
+                        "Pi {} · Node {} · {}",
+                        programs.pi.display(),
+                        programs.node.display(),
+                        programs.adapter.display()
+                    ),
+                    Err(_) => String::new(),
+                };
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(tr("node, pi and FashionCraft's adapter"))
+                            .size(12.5)
+                            .weak(),
+                    )
+                    .wrap(),
+                )
+                .on_hover_text(found);
+            });
+            let (model, thinking, dir) = match &self.assistant.acp {
+                Some(acp) => (
+                    acp.model().map(str::to_owned),
+                    acp.thinking().map(str::to_owned),
+                    Some(acp.dir().display().to_string()),
+                ),
+                None => (None, None, None),
+            };
+            if let Some(model) = model {
+                settings_row(ui, tr("Model"), |ui| {
+                    ui.label(egui::RichText::new(model).size(12.5));
+                });
+                if let Some(thinking) = thinking {
+                    settings_row(ui, tr("Reasoning"), |ui| {
+                        ui.label(egui::RichText::new(thinking).size(12.5));
+                    });
+                }
+            }
+            if let Some(dir) = dir {
+                settings_row(ui, tr("Pi's folder"), |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(dir).size(12.).weak()).wrap());
+                });
+            }
+            return;
+        }
         let suggested = provider.suggested_models();
         settings_row(ui, tr("Model"), |ui| {
             ui.vertical(|ui| {
@@ -2373,7 +2512,9 @@ impl Atelier {
                         ));
                     }
                 }
-                Entry::Notice(t) | Entry::Problem(t) => out.push_str(&format!("({t})\n\n")),
+                Entry::Notice(t) | Entry::Thought(t) | Entry::Problem(t) => {
+                    out.push_str(&format!("({t})\n\n"))
+                }
                 Entry::Paused(steps) => out.push_str(&format!("(Paused after {steps} steps)\n\n")),
                 Entry::LongJob { steps, minutes, .. } => out.push_str(&format!(
                     "(A long job: {steps} steps, {minutes:.0} min)\n\n"
@@ -2492,7 +2633,19 @@ impl Atelier {
             )
             .on_hover_text(settings.provider.label());
             let auto = self.prefs.ai.model_auto && !settings.provider.suggested_models().is_empty();
-            let model = match settings.model().trim() {
+            // An agent's model is its own, as it told it; nothing to pick here yet.
+            let own = settings.provider.is_agent().then(|| {
+                self.assistant
+                    .acp
+                    .as_ref()
+                    .and_then(|acp| acp.model())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| tr("its own model").to_owned())
+            });
+            let model = match own
+                .unwrap_or_else(|| settings.model().trim().to_owned())
+                .as_str()
+            {
                 _ if auto => match self.assistant.last_model.as_str() {
                     "" => tr("Automatic").to_owned(),
                     last => format!(
@@ -2504,6 +2657,7 @@ impl Atelier {
                 "" => tr("Default").to_owned(),
                 id => fashioncraft::assistant::model_name(id),
             };
+            let pickable = !settings.provider.is_agent();
             if state == AssistantState::Waiting {
                 ui.label(
                     egui::RichText::new(tr("waiting for your answer"))
@@ -2518,8 +2672,11 @@ impl Atelier {
                     .show(ui, |ui| {
                         ui.label(egui::RichText::new(&model).size(12.).weak());
                     });
-            } else {
+            } else if pickable {
                 self.assistant_model_menu(ui, settings, &model);
+            } else {
+                // An agent's model and reasoning level, as it offers them.
+                self.acp_menus(ui);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
@@ -2820,7 +2977,12 @@ impl Atelier {
     }
 
     pub(super) fn assistant_busy(&self) -> bool {
-        self.assistant.worker.is_some()
+        self.assistant.worker.is_some() || self.assistant.acp.as_ref().is_some_and(|acp| acp.busy())
+    }
+
+    /// FashionCraft quits: the agent and everything it started end before the window goes.
+    pub(super) fn assistant_shutdown(&mut self) {
+        self.acp_shutdown();
     }
 
     /// How many entries the chat shows (for the demo mode).
@@ -2846,9 +3008,14 @@ impl Atelier {
             if let Ok(text) = std::env::var("FASHIONCRAFT_ASSISTANT_SEND") {
                 self.assistant.open = true;
                 // A test message never reaches a provider on the internet: with a mistyped or
-                // unread preferences file the address would be the real API's.
-                let address = self.assistant_settings().base_url().to_owned();
-                if fashioncraft::assistant::is_local_address(&address) {
+                // unread preferences file the address would be the real API's. An agent is the
+                // exception: its tools are this window's, and its model is the Pi the person
+                // signed into, chosen as the provider on purpose.
+                let settings = self.assistant_settings();
+                let address = settings.base_url().to_owned();
+                if fashioncraft::assistant::is_local_address(&address)
+                    || settings.provider.is_agent()
+                {
                     self.assistant.input = text;
                     self.assistant_send(ctx);
                 } else {
@@ -2901,7 +3068,7 @@ impl Atelier {
         let ctx = &ctx;
         let lang = self.prefs.language;
         let tr = |text| i18n::tr(lang, text);
-        let busy = self.assistant.worker.is_some();
+        let busy = self.assistant_busy();
         let asking = self.assistant.asking.is_some();
         let waiting = self.assistant_waiting();
         let input_id = egui::Id::new("assistant.input");
@@ -2969,7 +3136,12 @@ impl Atelier {
                             .assistant
                             .worker
                             .as_ref()
-                            .is_some_and(|w| w.stop.load(Ordering::Relaxed));
+                            .is_some_and(|w| w.stop.load(Ordering::Relaxed))
+                            || self
+                                .assistant
+                                .acp
+                                .as_ref()
+                                .is_some_and(|acp| acp.stopping());
                         if busy && !asking && (stopping || !running) {
                             ui.horizontal(|ui| {
                                 ui.add(egui::Spinner::new().size(12.).color(accent));
@@ -3003,6 +3175,7 @@ impl Atelier {
                             if let Some(worker) = &self.assistant.worker {
                                 worker.stop.store(true, Ordering::Relaxed);
                             }
+                            self.acp_stop(ctx);
                             self.assistant.queued = Some(
                                 tr("Do it the simpler way: start from the drafted garment, \
                                     simulate it and show it to me; we add the details after.")
@@ -3149,6 +3322,20 @@ impl Atelier {
                                     }
                                 });
                             }
+                            // An agent reads pictures: the view as the window shows it goes with
+                            // the next message.
+                            if self.assistant_provider().is_agent() {
+                                let view = ui
+                                    .add(|ui: &mut egui::Ui| {
+                                        ghost_button(ui, super::icons::Icon::Eye, tr("View"))
+                                    })
+                                    .on_hover_text(tr(
+                                        "Attach a picture of the 3D view to the next message",
+                                    ));
+                                if view.clicked() {
+                                    self.acp_attach_view();
+                                }
+                            }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -3175,6 +3362,7 @@ impl Atelier {
                                             if let Some(worker) = &self.assistant.worker {
                                                 worker.stop.store(true, Ordering::Relaxed);
                                             }
+                                            self.acp_stop(ctx);
                                             self.assistant_answer_asked(Answer::Refused);
                                             self.assistant.queued = Some(next);
                                             self.assistant.input.clear();
@@ -3184,10 +3372,11 @@ impl Atelier {
                                             outline_button(ui, super::icons::Icon::Stop, tr("Stop"))
                                         });
                                         super::demo::mark(ui.ctx(), "assistant.stop", stop.rect);
-                                        if stop.clicked()
-                                            && let Some(worker) = &self.assistant.worker
-                                        {
-                                            worker.stop.store(true, Ordering::Relaxed);
+                                        if stop.clicked() {
+                                            if let Some(worker) = &self.assistant.worker {
+                                                worker.stop.store(true, Ordering::Relaxed);
+                                            }
+                                            self.acp_stop(ctx);
                                         }
                                         // Enter keeps the message for when this turn ends.
                                         let next = self.assistant.input.trim().to_owned();
@@ -3262,7 +3451,8 @@ impl Atelier {
     /// Returns the place of a message whose "Back to before this message" was clicked.
     fn assistant_turns(&self, ui: &mut egui::Ui, busy: bool) -> Option<usize> {
         let entries = &self.assistant.entries;
-        let answers = |e: &Entry| matches!(e, Entry::Model(_) | Entry::Tool { .. });
+        let answers =
+            |e: &Entry| matches!(e, Entry::Model(_) | Entry::Thought(_) | Entry::Tool { .. });
         let mut restore = None;
         let mut i = 0;
         while i < entries.len() {
@@ -3808,6 +3998,10 @@ impl Atelier {
                     let shown: String = text.chars().take(1200).collect();
                     frame.response.on_hover_text(shown);
                 }
+            }
+            Entry::Thought(text) => {
+                // The agent's reasoning: dim, apart from what it says to the person.
+                ui.add(egui::Label::new(egui::RichText::new(text).small().weak().italics()).wrap());
             }
             Entry::Notice(text) => {
                 ui.vertical_centered(|ui| {
@@ -4738,7 +4932,8 @@ fn paste_asked(events: &[egui::Event], text_pasted: &mut bool, mac: bool) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::tidy;
+    use super::{gate_decision, tidy};
+    use serde_json::json;
 
     #[test]
     fn the_transcript_marks_have_glyphs() {
@@ -4753,6 +4948,61 @@ mod tests {
                 "{mark} has no glyph"
             );
         }
+    }
+
+    #[test]
+    fn the_agents_steps_follow_the_permissions() {
+        use super::settings::{Permission, Permissions};
+        let default = Permissions::default();
+        // Looking is free; what leaves the project asks first, by default.
+        assert_eq!(
+            gate_decision("scene_summary", &json!({}), &default, false, false),
+            Ok(true)
+        );
+        assert_eq!(
+            gate_decision("sew", &json!({}), &default, false, false),
+            Ok(true)
+        );
+        assert_eq!(
+            gate_decision(
+                "save_project",
+                &json!({"name": "x"}),
+                &default,
+                false,
+                false
+            ),
+            Ok(false)
+        );
+        // Allowed always in this project, or an evaluation that answers its own steps: it runs.
+        assert_eq!(
+            gate_decision("save_project", &json!({"name": "x"}), &default, true, false),
+            Ok(true)
+        );
+        assert_eq!(
+            gate_decision("save_project", &json!({"name": "x"}), &default, false, true),
+            Ok(true)
+        );
+        // Never: refused, with the words for the agent.
+        let mut never = Permissions::default();
+        never.save = Permission::Never;
+        let refused =
+            gate_decision("save_project", &json!({"name": "x"}), &never, true, false).unwrap_err();
+        assert!(
+            refused.contains("Never") && refused.contains("Save the project"),
+            "{refused}"
+        );
+        let mut everything_free = Permissions::default();
+        everything_free.save = Permission::Free;
+        assert_eq!(
+            gate_decision(
+                "save_project",
+                &json!({"name": "x"}),
+                &everything_free,
+                false,
+                false
+            ),
+            Ok(true)
+        );
     }
 
     #[test]

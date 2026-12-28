@@ -1610,6 +1610,16 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Cut and extend" => "Cortar y extender",
         "Create" => "Crear",
         "Back to before this message" => "Volver a antes de este mensaje",
+        "Connected to" => "Conectado a",
+        "Attach a picture of the 3D view to the next message" => {
+            "Adjuntar una imagen de la vista 3D al próximo mensaje"
+        }
+        "Stopped." => "Detenido.",
+        "Found" => "Encontrado",
+        "node, pi and FashionCraft's adapter" => "node, pi y el adaptador de FashionCraft",
+        "Reasoning" => "Razonamiento",
+        "Pi's folder" => "Carpeta de Pi",
+        "its own model" => "su propio modelo",
         "This piece" => "Esta pieza",
         "This job is getting long:" => "Este trabajo se está alargando:",
         "of the model's time" => "de tiempo del modelo",

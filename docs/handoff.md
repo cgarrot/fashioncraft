@@ -1,5 +1,126 @@
 # Repository handoff
 
+## The chat's own connection, the permissions gate and pictures in the cards (Phase 3 of the Pi agent chat) (`feature/pi-agent-acp-engine`) — 28 December 2026
+
+No physics, solver or file-format change. Follows Phase 2b on its branch, with the CLI half
+written by another thread (`feature/pi-agent-chat-endpoint-cli`, `8552b78`, merged here).
+
+- **What changed:**
+  - **The Assistant's agent has a connection of its own.** `AgentHub::set_chat_endpoint`
+    (`src/atelier/agent_hub.rs`) starts a second loopback listener with a token of its own,
+    written as a `Connection` to `agent-chat-token` in the session folder (0600), removed when it
+    stops; `fashioncraft-cli mcp --chat` (`src/bin/fashioncraft-cli.rs`, `WindowLink::chat` in
+    `src/agent.rs`) reads that file and no other, and the plain `mcp` reads `agent-connection.json`
+    and no other. The agent is handed `mcp --chat` at `session/new`, so **Settings › AI agents ›
+    Let AI agents use FashionCraft can stay off**: the external agents' switch and file are no
+    longer involved, and the two tokens never meet.
+  - **The permissions gate covers the agent's steps.** A job that came through the chat's
+    connection (`Job.chat`) is decided by the panel before it runs (`assistant_gate_step`,
+    `src/atelier/assistant_ui.rs`): Settings › Permissions as for the other connections — looking
+    runs, Never is refused with the words for the agent, Ask first shows the same card (Allow,
+    Always in this project, No) and waits as long as the person takes: the job's state
+    `WAITING` keeps that time out of the call's 600 s (`wait_for`), and the card is answered by
+    the panel's own `asking` channel. The external agents' calls are not touched.
+  - **Pictures in the cards.** What the window answered a tool of the agent's is applied to its
+    card (`acp_mirror`): the outcome, its time, and the pictures a check's view or a screenshot
+    returned. The window often answers before the agent's word of the call has opened the card
+    (two ways, a frame or two apart): such a result waits for the card and fills it as it opens;
+    the agent's own update then finds the card closed.
+- **Measured** (release build with the development hook temporarily compiled in, an isolated
+  `FASHIONCRAFT_DATA_DIR`, the external agents' switch off, a picture attached, and the hook's
+  message ending in "save the project as smoke-test"; one conversation log,
+  `conversation-1798401792.jsonl`, 846 lines): no `agent-connection.json`, an `agent-chat-token`
+  in 0600; the session ready with `zai/glm-5.4`, reasoning `high`, 668 models and 3 reasoning
+  levels offered (what the header's menus pick from); the attached picture read ("another app's
+  board with two sleeve-like panels"); `plan` (three times), `scene_summary`, `draft_garment
+  {tshirt}`, `simulate` and `check_garment {details, view: front}` all answered through the
+  chat's connection (`error: false`), the check's card with its picture (`pictures: 1`);
+  `save_project` asked first (`asks_first`) and waited; no panic while the window was closed on
+  it 150 s in. Tests: `tests/agent.rs` 13, `tests/headless_cli_and_photo_bench.rs` 17, the CLI's
+  2, the panel's 68 (the gate decision — free, ask-first by default and bypassed by Always in
+  this project or an evaluation, Never refused — and the hub's `wait_for`: a step waiting for the
+  person is not the call's time, a step past the limit is told so, a job never taken is
+  abandoned), `cargo fmt --check` clean (the drift the review found in the 2a files under
+  rustfmt 1.95 is formatted here too). A second review of this phase (four blockers: the
+  settings dropped at Ready so the menus never filled, a failed start that no longer freed the
+  panel, the hub's loop that mirrored an external call and dropped a job that ran over frames,
+  a search box recreated each frame) had them fixed before this measure.
+- **Known limits:** the gate knows a tool by its name: two calls of the same tool in flight at
+  once share the latest open card of that name. A card that waits for the person holds the
+  window's queue (one job at a time, as before), so an external agent's call waits behind it.
+  The chat's connection stays up for the app's life once the agent was started (its token file
+  too); it ends with the window. `agent-pi/` is not copied by the packaging workflows yet: a
+  release package finds no adapter unless `FASHIONCRAFT_ACP_ADAPTER` names one.
+
+## Pi as an agent in the Assistant panel (`feature/pi-agent-acp-engine` from `0651fd8`) — 27 December 2026
+
+Phase 2b of the Pi agent chat ([plan](pi-agent-chat-plan.md), §3.4 B3–B4). No physics, solver or
+file-format change.
+
+- **What changed:** a new connection in the Assistant's settings, **Pi (agent, ACP)**. The agent
+  is the adapter of `agent-pi/` (Phase 1) with a `pi --mode rpc` of the person's own Pi behind
+  it; it keeps the conversation and runs the tools itself (they reach this window through
+  `fashioncraft-cli mcp`, as an external MCP client's do), and the panel shows what it says and
+  does. `src/atelier/assistant_acp.rs` (a child of `assistant_ui`, like the CLI adapters) starts
+  it at the first message in three steps, each when the previous one is answered:
+  `initialize`, `session/new` (FashionCraft's `SYSTEM_PROMPT` and the conversation's opening
+  notes as the session's system prompt, the MCP server handed over), then the message. It is
+  read every frame by `acp_poll`, ended in the background at New chat or when it failed, and
+  here (blocking, the time of an orderly end) when FashionCraft quits.
+- **What the panel shows:** a stretch of the agent's text that grows as it streams
+  (`Event::TextAppend` appended to the open `Entry::Model`), its reasoning as a dim
+  `Entry::Thought`, never between a tool card and its result; one `Entry::Tool` per call, found
+  again by `toolCallId` (the cards' names are the tools' own, `mcp__fashioncraft__` taken off);
+  the adapter's loop breaker as a notice; and the turn ended as a thread's is (the time of the
+  turn, the selection chip, the message typed meanwhile). **Stop** asks the agent to cancel and
+  ends it if it has not answered in 8 s. **Back to before this message** works as for the other
+  providers (the restore point is taken before the message, as before).
+- **Connection settings:** nothing to type. The page shows what was found (node, pi, the
+  adapter), the agent's model and reasoning once connected, and the adapter's folder. The header
+  shows the agent's model. `Provider::PiAgent` (`pi-acp` in the preferences) has no key, no
+  address and no model of ours.
+- **Finding the programs** (`acp_process::programs`): node and pi on `PATH` and in the folders a
+  desktop app's PATH misses (nvm's versions, newest first; Volta, bun, `~/.local/bin`, Homebrew,
+  `%APPDATA%\npm`); the adapter beside the executable, or `FASHIONCRAFT_ACP_ADAPTER`, or the
+  repository's during development; `fashioncraft-cli` beside the executable (`<AppImage> cli`
+  for an AppImage). What is missing is said with its fix.
+- **Interim:** until the chat has an endpoint of its own (Phase 3), the agent's tools go through
+  the MCP server the external agents use: **Settings › AI agents › Let AI agents use FashionCraft**
+  must be on, and the panel says so instead of starting when it is off.
+- **Measured:** 63 unit tests of the desktop target's Assistant modules (the module's three
+  among them: pictures as image blocks, the adapter's command and environment, a missing
+  program named), 30 of the library's ACP modules, the strict i18n checks (nine new strings in
+  Spanish, Chinese and Portuguese; `chinese.rs` and `portuguese.rs` regenerated). Clippy reports
+  nothing in the files touched; the five lints in untouched files (`authoring.rs`, `assistant.rs`,
+  `avatar_rig.rs`, `garment_spec.rs`) remain.
+- **Seen in a window** (release build, an isolated `FASHIONCRAFT_DATA_DIR`, the person's Pi
+  logins and default model copied into the adapter's folder, the development hook's message
+  "Draft a t-shirt for this avatar, simulate it, check the seams and show me a picture."): the
+  session opened in 0.5 s (`initialize`, `session/new`, Pi started, the message), the agent
+  `zai/glm-5.4` streamed its reasoning and its text, ran `scene_summary`, `draft_garment
+  {tshirt}`, `simulate`, `check_garment {details, view: front}`, `piece_detail` twice and
+  `move_points` (it had found the kimono-sleeve underarm strain and was lowering the corners
+  together on front and back when the window was closed after 170 s); every tool ran in the
+  window through MCP; no panic. Two runs before it taught two fixes: the isolated Pi took the
+  first provider of the copied logins (`anthropic`) and failed its refresh (the turn ended
+  cleanly with that error) — `install.mjs` now copies the person's default provider and model
+  into the isolated `settings.json`, never their packages; and the adapter removed
+  `FASHIONCRAFT_DATA_DIR` from Pi's environment, so its `fashioncraft-cli mcp` looked for the
+  window's connection file in the real session folder — it is kept now.
+- **Known limits:** the development hook `FASHIONCRAFT_ASSISTANT_SEND` opens the Assistant and
+  trips an egui debug assertion in a debug build (`assistant.input` is registered in the
+  background layer and in the dock's flyout in one frame): observed identically on `main` before
+  this branch with the API stand-in, so it is the hook's and a debug build's, not the agent's;
+  the hook is compiled out of release builds, and the live check above used a release build
+  with it temporarily compiled in (nothing of that in the branch). A turn of the agent's blocks
+  the other providers until it ends (one conversation at a time, as before).
+  Pictures a tool returns show as `[image]` in the card until the hub mirrors the window's own
+  result (Phase 3); permission cards do not apply to the agent's calls yet (Phase 3); no resume
+  of a project's conversation (Phase 5); no model or reasoning menus (Phase 4; the header shows
+  the agent's model).
+- **Tests:** `assistant_acp.rs`'s three, the library's (`tests/acp.rs`, 28 unit tests), and the
+  suites of the merged `main` (1 764 and 2 801 tests) which this branch does not change.
+
 ## ACP core in the library: the protocol and the agent's process (`feature/pi-agent-acp-core` from `92852a2`) — 27 December 2026
 
 Phase 2a of the Pi agent chat ([plan](pi-agent-chat-plan.md), §3.4 B1–B2 and §8 change 3). No

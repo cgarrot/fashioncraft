@@ -22,8 +22,7 @@ pub const FLUSH_CHARS: usize = 200;
 /// The longest tool output kept for a card.
 pub const MAX_OUTPUT: usize = 2000;
 /// What a tool card says when the turn ended before the agent reported its result.
-pub const OUTCOME_UNKNOWN: &str =
-    "No result was reported for this call: the outcome is unknown. Check the project before \
+pub const OUTCOME_UNKNOWN: &str = "No result was reported for this call: the outcome is unknown. Check the project before \
      retrying.";
 
 /// The status of a tool call as the agent reports it.
@@ -87,9 +86,14 @@ pub enum Incoming {
         result: Result<Value, (i64, String)>,
     },
     /// Text the agent streams (`thought`: its reasoning).
-    Text { thought: bool, text: String },
+    Text {
+        thought: bool,
+        text: String,
+    },
     /// A message the person sent, as the agent replays a session it resumed.
-    UserText { text: String },
+    UserText {
+        text: String,
+    },
     /// A tool call, or news about one. `name` is `_meta.tool.name` (the adapter's contract), else
     /// the title; `title` is what the card shows; `input` its arguments; `output` what it
     /// returned so far; `notice`: a card with no tool behind it (the adapter's loop breaker).
@@ -103,9 +107,14 @@ pub enum Incoming {
         notice: bool,
     },
     /// A message from another agent that set this one to work (a mesh extension).
-    Peer { from: String, text: String },
+    Peer {
+        from: String,
+        text: String,
+    },
     /// A turn the agent started on its own ended (`stopReason`).
-    TurnEnded { reason: String },
+    TurnEnded {
+        reason: String,
+    },
     /// The agent asks before running one of its own tools.
     Permission {
         id: Value,
@@ -117,7 +126,10 @@ pub enum Incoming {
     /// What the agent says of its login.
     AuthStatus(String),
     /// A request the app does not serve (file system, terminal): it answers "method not found".
-    Unsupported { id: Value, method: String },
+    Unsupported {
+        id: Value,
+        method: String,
+    },
     /// Anything else the app has no use for.
     Ignored,
 }
@@ -164,12 +176,24 @@ pub fn parse(line: &str) -> Option<Incoming> {
                 .filter_map(|o| {
                     Some(PermissionOption {
                         id: o.get("optionId")?.as_str()?.to_owned(),
-                        name: o.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
-                        kind: o.get("kind").and_then(Value::as_str).unwrap_or("").to_owned(),
+                        name: o
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned(),
+                        kind: o
+                            .get("kind")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned(),
                     })
                 })
                 .collect();
-            Some(Incoming::Permission { id: id.clone(), title, options })
+            Some(Incoming::Permission {
+                id: id.clone(),
+                title,
+                options,
+            })
         }
         (Some("_auth/status_update"), None) => Some(
             message
@@ -178,7 +202,10 @@ pub fn parse(line: &str) -> Option<Incoming> {
                 .map(|l| Incoming::AuthStatus(l.to_owned()))
                 .unwrap_or(Incoming::Ignored),
         ),
-        (Some(method), Some(id)) => Some(Incoming::Unsupported { id: id.clone(), method: method.to_owned() }),
+        (Some(method), Some(id)) => Some(Incoming::Unsupported {
+            id: id.clone(),
+            method: method.to_owned(),
+        }),
         _ => Some(Incoming::Ignored),
     }
 }
@@ -186,10 +213,15 @@ pub fn parse(line: &str) -> Option<Incoming> {
 fn session_update(update: &Value) -> Incoming {
     let text = |key: &str| update.get(key).and_then(Value::as_str).map(str::to_owned);
     match update.get("sessionUpdate").and_then(Value::as_str) {
-        Some(kind @ ("agent_message_chunk" | "agent_thought_chunk")) => match update.get("content").and_then(content_text) {
-            Some(text) => Incoming::Text { thought: kind == "agent_thought_chunk", text },
-            None => Incoming::Ignored,
-        },
+        Some(kind @ ("agent_message_chunk" | "agent_thought_chunk")) => {
+            match update.get("content").and_then(content_text) {
+                Some(text) => Incoming::Text {
+                    thought: kind == "agent_thought_chunk",
+                    text,
+                },
+                None => Incoming::Ignored,
+            }
+        }
         Some("user_message_chunk") => match update.get("content").and_then(content_text) {
             Some(text) => Incoming::UserText { text },
             None => Incoming::Ignored,
@@ -209,19 +241,31 @@ fn session_update(update: &Value) -> Incoming {
                 } else {
                     ToolStatus::InProgress
                 });
-            let name = update.pointer("/_meta/tool/name").and_then(Value::as_str).map(str::to_owned);
+            let name = update
+                .pointer("/_meta/tool/name")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let title = update
                 .pointer("/_meta/title")
                 .and_then(Value::as_str)
                 .or_else(|| update.get("title").and_then(Value::as_str))
                 .map(str::to_owned);
             let input = update.get("rawInput").filter(|v| v.is_object()).cloned();
-            let notice = update.pointer("/_meta/notice").and_then(Value::as_bool).unwrap_or(false);
+            let notice = update
+                .pointer("/_meta/notice")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             Incoming::Tool {
                 id,
                 status,
                 // Without the contract's `_meta.tool`, a title with no space is the tool's name.
-                name: name.or_else(|| update.get("title").and_then(Value::as_str).filter(|t| !t.contains(' ')).map(str::to_owned)),
+                name: name.or_else(|| {
+                    update
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .filter(|t| !t.contains(' '))
+                        .map(str::to_owned)
+                }),
                 title,
                 input,
                 output: tool_output(update),
@@ -243,7 +287,9 @@ fn session_update(update: &Value) -> Incoming {
                 _ => Incoming::Ignored,
             }
         }
-        Some("turn_ended") => Incoming::TurnEnded { reason: text("stopReason").unwrap_or_default() },
+        Some("turn_ended") => Incoming::TurnEnded {
+            reason: text("stopReason").unwrap_or_default(),
+        },
         Some("config_option_update") => match update
             .get("configOptions")
             .or_else(|| update.get("options"))
@@ -272,8 +318,14 @@ fn content_text(content: &Value) -> Option<String> {
         Some("text") => block.get("text").and_then(Value::as_str).map(str::to_owned),
         Some("image") => Some("[image]".into()),
         Some("audio") => Some("[audio]".into()),
-        Some("resource_link") => block.get("uri").and_then(Value::as_str).map(|u| format!("[{u}]")),
-        Some("diff") => block.get("path").and_then(Value::as_str).map(|p| format!("[diff {p}]")),
+        Some("resource_link") => block
+            .get("uri")
+            .and_then(Value::as_str)
+            .map(|u| format!("[{u}]")),
+        Some("diff") => block
+            .get("path")
+            .and_then(Value::as_str)
+            .map(|p| format!("[diff {p}]")),
         Some("terminal") => Some("[terminal]".into()),
         _ => None,
     }
@@ -296,12 +348,17 @@ fn tool_output(update: &Value) -> Option<String> {
             return None;
         }
         let raw = update.get("rawOutput")?;
-        text = [raw.pointer("/error/message"), raw.get("error"), raw.get("message"), Some(raw)]
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .find(|s| !s.trim().is_empty())?
-            .to_owned();
+        text = [
+            raw.pointer("/error/message"),
+            raw.get("error"),
+            raw.get("message"),
+            Some(raw),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find(|s| !s.trim().is_empty())?
+        .to_owned();
     }
     Some(shorten(&text, MAX_OUTPUT))
 }
@@ -312,7 +369,10 @@ pub fn shorten(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }
-    let cut = text.char_indices().nth(max).map_or(text.len(), |(at, _)| at);
+    let cut = text
+        .char_indices()
+        .nth(max)
+        .map_or(text.len(), |(at, _)| at);
     format!("{}…", &text[..cut])
 }
 
@@ -325,7 +385,11 @@ fn config_options(value: Option<&Value>) -> Option<Vec<ConfigOption>> {
             .filter_map(|o| {
                 Some(ConfigOption {
                     id: o.get("id")?.as_str()?.to_owned(),
-                    name: o.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
+                    name: o
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
                     current: o
                         .get("currentValue")
                         .and_then(Value::as_str)
@@ -338,7 +402,10 @@ fn config_options(value: Option<&Value>) -> Option<Vec<ConfigOption>> {
                         .filter_map(|c| {
                             Some((
                                 c.get("value")?.as_str()?.to_owned(),
-                                c.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
+                                c.get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_owned(),
                             ))
                         })
                         .collect(),
@@ -384,14 +451,23 @@ pub enum Event {
     /// Something to say in the conversation that changes no state.
     Notice(String),
     /// The message is answered (`reason`: ACP's `stopReason`, or the error; `error`: it failed).
-    TurnEnded { reason: String, error: bool },
+    TurnEnded {
+        reason: String,
+        error: bool,
+    },
     /// A message the person sent, replayed by an agent that resumed its session.
     User(String),
     ConfigOptions(Vec<ConfigOption>),
+    /// What the agent tells of itself with a reply (`_meta`: for a Pi adapter, its model and
+    /// reasoning level as they are now).
+    Meta(Value),
     ModelChanged(String),
     AuthStatus(String),
     /// A message from another agent that set this one to work: a turn of its own begins.
-    Peer { from: String, text: String },
+    Peer {
+        from: String,
+        text: String,
+    },
     /// The agent asks before running one of its own tools (ours never does: answered cancelled).
     Permission {
         id: Value,
@@ -399,7 +475,10 @@ pub enum Event {
         options: Vec<PermissionOption>,
     },
     /// A request the app does not serve: it answers "method not found".
-    Unsupported { id: Value, method: String },
+    Unsupported {
+        id: Value,
+        method: String,
+    },
 }
 
 /// Where the session stands.
@@ -512,7 +591,8 @@ impl Session {
     /// First: declares no file system and no terminal, so the agent's only view of the project
     /// is the MCP server the app hands over at [`Session::open`].
     pub fn initialize(&mut self, app: &str, version: &str) -> Value {
-        self.expecting.push((self.next_id + 1, Expected::Initialize));
+        self.expecting
+            .push((self.next_id + 1, Expected::Initialize));
         self.request(
             "initialize",
             json!({
@@ -545,7 +625,8 @@ impl Session {
         let mut params = json!({"cwd": cwd, "mcpServers": mcp_servers});
         if let Some(text) = system_prompt {
             // ACP's session system prompt: appended to the agent's own, as content blocks.
-            params["systemPrompt"] = json!({"mode": "append", "content": [{"type": "text", "text": text}]});
+            params["systemPrompt"] =
+                json!({"mode": "append", "content": [{"type": "text", "text": text}]});
         }
         if let Some(id) = resume {
             params["sessionId"] = json!(id);
@@ -560,7 +641,11 @@ impl Session {
         }
         self.state = State::InTurn;
         self.expecting.push((self.next_id + 1, Expected::Prompt));
-        Ok(self.request("session/prompt", json!({"sessionId": self.id, "prompt": content_blocks(text, images)}), None))
+        Ok(self.request(
+            "session/prompt",
+            json!({"sessionId": self.id, "prompt": content_blocks(text, images)}),
+            None,
+        ))
     }
 
     /// Says something to the agent while it works, between its tool calls, without ending the
@@ -570,7 +655,11 @@ impl Session {
             return Err("The agent is not working on a message".into());
         }
         self.expecting.push((self.next_id + 1, Expected::Steer));
-        Ok(self.request("session/prompt", json!({"sessionId": self.id, "prompt": content_blocks(text, &[])}), Some(json!({"steer": true}))))
+        Ok(self.request(
+            "session/prompt",
+            json!({"sessionId": self.id, "prompt": content_blocks(text, &[])}),
+            Some(json!({"steer": true})),
+        ))
     }
 
     /// Asks the agent to stop; the reply to the message in flight ends the turn.
@@ -578,14 +667,21 @@ impl Session {
         if self.state != State::InTurn {
             return None;
         }
-        Some(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.id}}))
+        Some(
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.id}}),
+        )
     }
 
     /// Picks one of the settings the agent offered ([`Event::Ready`], [`Event::ConfigOptions`]).
     pub fn set_config(&mut self, id: &str, value: &str) -> Option<Value> {
         self.id.as_deref()?;
-        self.expecting.push((self.next_id + 1, Expected::Config(id.to_owned())));
-        Some(self.request("session/set_config_option", json!({"sessionId": self.id, "configId": id, "value": value}), None))
+        self.expecting
+            .push((self.next_id + 1, Expected::Config(id.to_owned())));
+        Some(self.request(
+            "session/set_config_option",
+            json!({"sessionId": self.id, "configId": id, "value": value}),
+            None,
+        ))
     }
 
     /// Answers a permission question of the agent's: one of its options, or `None` to cancel.
@@ -598,12 +694,16 @@ impl Session {
     }
 
     fn message_in_flight(&self) -> bool {
-        self.expecting.iter().any(|(_, e)| matches!(e, Expected::Prompt))
+        self.expecting
+            .iter()
+            .any(|(_, e)| matches!(e, Expected::Prompt))
     }
     /// Whether a replay is under way (a `session/load` whose reply did not come yet): the agent
     /// then streams the conversation it resumes before it answers.
     fn replaying(&self) -> bool {
-        self.expecting.iter().any(|(_, e)| matches!(e, Expected::Load))
+        self.expecting
+            .iter()
+            .any(|(_, e)| matches!(e, Expected::Load))
     }
     /// Text and reasoning are shown while a message is answered or a conversation replayed.
     fn shows_text(&self) -> bool {
@@ -653,10 +753,13 @@ impl Session {
                         }
                         self.id = Some(id.to_owned());
                         self.state = State::Ready;
-                        if let Some(title) = result.pointer("/agentInfo/title").and_then(Value::as_str) {
+                        if let Some(title) =
+                            result.pointer("/agentInfo/title").and_then(Value::as_str)
+                        {
                             self.agent = title.to_owned();
                         }
-                        let config = config_options(result.get("configOptions")).unwrap_or_default();
+                        let config =
+                            config_options(result.get("configOptions")).unwrap_or_default();
                         events.push(Event::Ready {
                             session_id: id.to_owned(),
                             agent: self.agent.clone(),
@@ -665,12 +768,18 @@ impl Session {
                         });
                     }
                     (Expected::NewSession | Expected::Load, Err((_, message))) => {
-                        events.push(Event::Failed(format!("The agent could not open a session: {message}")));
+                        events.push(Event::Failed(format!(
+                            "The agent could not open a session: {message}"
+                        )));
                     }
                     (Expected::Prompt, result) => {
                         let (reason, error) = match result {
                             Ok(result) => (
-                                result.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn").to_owned(),
+                                result
+                                    .get("stopReason")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("end_turn")
+                                    .to_owned(),
                                 false,
                             ),
                             Err((_, message)) => (message, true),
@@ -684,16 +793,26 @@ impl Session {
                         )));
                     }
                     (Expected::Config(_), Ok(result)) => {
+                        // The complete snapshot confirms the change; the `_meta` says the agent
+                        // as it is now.
                         if let Some(options) = config_options(result.get("configOptions")) {
                             events.push(Event::ConfigOptions(options));
                         }
+                        if let Some(meta) = result.get("_meta").filter(|m| m.is_object()) {
+                            events.push(Event::Meta(meta.clone()));
+                        }
                     }
                     (Expected::Config(_), Err((_, message))) => {
-                        events.push(Event::Notice(format!("The agent refused the setting: {message}")));
+                        events.push(Event::Notice(format!(
+                            "The agent refused the setting: {message}"
+                        )));
                     }
                 }
             }
-            Incoming::Text { thought: false, text } => {
+            Incoming::Text {
+                thought: false,
+                text,
+            } => {
                 if !self.shows_text() {
                     return events; // text outside a turn of ours or a replay is nothing to show
                 }
@@ -707,10 +826,16 @@ impl Session {
                         events.append(&mut self.take_thought(now));
                     }
                     events.push(Event::Text(text));
-                    self.text = Some(Segment { buffer: String::new(), since: now });
+                    self.text = Some(Segment {
+                        buffer: String::new(),
+                        since: now,
+                    });
                 }
             }
-            Incoming::Text { thought: true, text } => {
+            Incoming::Text {
+                thought: true,
+                text,
+            } => {
                 if !self.shows_text() {
                     return events;
                 }
@@ -718,7 +843,15 @@ impl Session {
                 self.thought.push_str(&text);
             }
             Incoming::UserText { text } => events.push(Event::User(text)),
-            Incoming::Tool { id, status, name, title, input, output, notice } => {
+            Incoming::Tool {
+                id,
+                status,
+                name,
+                title,
+                input,
+                output,
+                notice,
+            } => {
                 if notice && !self.notice_ids.contains(&id) {
                     self.notice_ids.push(id.clone());
                 }
@@ -734,7 +867,9 @@ impl Session {
                                 self.pending_notices.retain(|(seen, _)| seen != &id);
                                 events.push(Event::Notice(text));
                             }
-                            None if title.is_some() && !self.pending_notices.iter().any(|(seen, _)| seen == &id) => {
+                            None if title.is_some()
+                                && !self.pending_notices.iter().any(|(seen, _)| seen == &id) =>
+                            {
                                 self.pending_notices.push((id, title.unwrap_or_default()));
                             }
                             None => {}
@@ -768,7 +903,10 @@ impl Session {
                             None => {
                                 // Its start never came (a line lost): it opens, then ends.
                                 events.extend(self.start_tool(&id, &name, &title, input, now));
-                                self.tools.pop().unwrap_or(OpenTool { id: id.clone(), name: name.clone() })
+                                self.tools.pop().unwrap_or(OpenTool {
+                                    id: id.clone(),
+                                    name: name.clone(),
+                                })
                             }
                         };
                         events.push(Event::ToolFinished {
@@ -798,7 +936,9 @@ impl Session {
                     events.extend(self.finish_turn(reason, failed, now));
                 }
             }
-            Incoming::Permission { id, title, options } => events.push(Event::Permission { id, title, options }),
+            Incoming::Permission { id, title, options } => {
+                events.push(Event::Permission { id, title, options })
+            }
             Incoming::ConfigOptions(options) => events.push(Event::ConfigOptions(options)),
             Incoming::ModelChanged(model) => events.push(Event::ModelChanged(model)),
             Incoming::AuthStatus(status) => events.push(Event::AuthStatus(status)),
@@ -808,12 +948,22 @@ impl Session {
     }
 
     /// Opens a tool card: the stretch of text before it and the reasoning so far are shown first.
-    fn start_tool(&mut self, id: &str, name: &str, title: &str, input: Option<Value>, now: Instant) -> Vec<Event> {
+    fn start_tool(
+        &mut self,
+        id: &str,
+        name: &str,
+        title: &str,
+        input: Option<Value>,
+        now: Instant,
+    ) -> Vec<Event> {
         let mut events = self.take_text();
         if self.tools.is_empty() {
             events.append(&mut self.take_thought(now));
         }
-        self.tools.push(OpenTool { id: id.to_owned(), name: name.to_owned() });
+        self.tools.push(OpenTool {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        });
         events.push(Event::ToolStarted {
             id: id.to_owned(),
             name: name.to_owned(),
@@ -853,7 +1003,8 @@ impl Session {
         if self.state != State::InTurn {
             return Vec::new();
         }
-        self.expecting.retain(|(_, e)| !matches!(e, Expected::Prompt | Expected::Steer));
+        self.expecting
+            .retain(|(_, e)| !matches!(e, Expected::Prompt | Expected::Steer));
         self.finish_turn(reason.to_owned(), true, Instant::now())
     }
 
@@ -873,7 +1024,10 @@ impl Session {
         let Some(segment) = &mut self.text else {
             return Vec::new();
         };
-        if segment.buffer.is_empty() || (now.saturating_duration_since(segment.since) < FLUSH_EVERY && segment.buffer.chars().count() < FLUSH_CHARS) {
+        if segment.buffer.is_empty()
+            || (now.saturating_duration_since(segment.since) < FLUSH_EVERY
+                && segment.buffer.chars().count() < FLUSH_CHARS)
+        {
             return Vec::new();
         }
         segment.since = now;
@@ -895,9 +1049,10 @@ impl Session {
 
     fn thought_due(&self, now: Instant) -> bool {
         !self.thought.is_empty()
-            && self
-                .thought_at
-                .is_some_and(|at| now.saturating_duration_since(at) >= FLUSH_EVERY || self.thought.chars().count() >= FLUSH_CHARS)
+            && self.thought_at.is_some_and(|at| {
+                now.saturating_duration_since(at) >= FLUSH_EVERY
+                    || self.thought.chars().count() >= FLUSH_CHARS
+            })
     }
 
     fn take_thought(&mut self, now: Instant) -> Vec<Event> {
@@ -944,10 +1099,16 @@ mod tests {
         line(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": u}}).to_string())
     }
     fn chunk(text: &str) -> Incoming {
-        update("agent_message_chunk", json!({"content": {"type": "text", "text": text}}))
+        update(
+            "agent_message_chunk",
+            json!({"content": {"type": "text", "text": text}}),
+        )
     }
     fn thought(text: &str) -> Incoming {
-        update("agent_thought_chunk", json!({"content": {"type": "text", "text": text}}))
+        update(
+            "agent_thought_chunk",
+            json!({"content": {"type": "text", "text": text}}),
+        )
     }
     /// A tool call as the FashionCraft adapter sends it (`docs/pi-agent-chat-plan.md` §3.2).
     fn tool_call(id: &str, name: &str, args: Value) -> Incoming {
@@ -971,10 +1132,20 @@ mod tests {
     }
     const SCENE: &str = "mcp__fashioncraft__scene_summary";
     fn started(id: &str, name: &str, arguments: Value) -> Event {
-        Event::ToolStarted { id: id.into(), name: name.into(), title: format!("Running {name}"), arguments }
+        Event::ToolStarted {
+            id: id.into(),
+            name: name.into(),
+            title: format!("Running {name}"),
+            arguments,
+        }
     }
     fn finished(id: &str, name: &str, text: &str, is_error: bool) -> Event {
-        Event::ToolFinished { id: id.into(), name: name.into(), text: text.into(), is_error }
+        Event::ToolFinished {
+            id: id.into(),
+            name: name.into(),
+            text: text.into(),
+            is_error,
+        }
     }
     /// A session through `initialize` and `session/new`: Ready, `pi-1` at the agent.
     fn ready() -> Session {
@@ -1021,13 +1192,19 @@ mod tests {
         assert!(parse("[1, 2]").is_none());
         assert!(parse("").is_none());
         assert_eq!(
-            parse("  {\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"plan\",\"entries\":[]}}} "),
+            parse(
+                "  {\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"plan\",\"entries\":[]}}} "
+            ),
             Some(Incoming::Ignored)
         );
         // A CRLF line is a frame too.
         assert_eq!(
-            parse("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"turn_ended\",\"stopReason\":\"end_turn\"}}}\r\n"),
-            Some(Incoming::TurnEnded { reason: "end_turn".into() })
+            parse(
+                "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"turn_ended\",\"stopReason\":\"end_turn\"}}}\r\n"
+            ),
+            Some(Incoming::TurnEnded {
+                reason: "end_turn".into()
+            })
         );
     }
 
@@ -1035,38 +1212,74 @@ mod tests {
     fn replies_find_their_request_and_errors_keep_their_code() {
         assert_eq!(
             line(r#"{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}"#),
-            Incoming::Reply { id: 7, result: Ok(json!({"stopReason": "end_turn"})) }
+            Incoming::Reply {
+                id: 7,
+                result: Ok(json!({"stopReason": "end_turn"}))
+            }
         );
         assert_eq!(
-            line(r#"{"jsonrpc":"2.0","id":8,"error":{"code":-32000,"message":"Authentication required"}}"#),
-            Incoming::Reply { id: 8, result: Err((-32000, "Authentication required".into())) }
+            line(
+                r#"{"jsonrpc":"2.0","id":8,"error":{"code":-32000,"message":"Authentication required"}}"#
+            ),
+            Incoming::Reply {
+                id: 8,
+                result: Err((-32000, "Authentication required".into()))
+            }
         );
-        assert!(parse(r#"{"jsonrpc":"2.0","id":"theirs","result":{}}"#).is_none(), "a reply to a request the app did not number is dropped");
+        assert!(
+            parse(r#"{"jsonrpc":"2.0","id":"theirs","result":{}}"#).is_none(),
+            "a reply to a request the app did not number is dropped"
+        );
     }
 
     #[test]
     fn text_streams_in_stretches_that_flush_by_time_or_size() {
         let mut session = ready();
         let prompt = session
-            .begin_turn("Draft a t-shirt.", &[Image { mime: "image/png".into(), base64: "AA==".into() }])
+            .begin_turn(
+                "Draft a t-shirt.",
+                &[Image {
+                    mime: "image/png".into(),
+                    base64: "AA==".into(),
+                }],
+            )
             .unwrap();
-        assert_eq!(prompt["params"]["prompt"][0], json!({"type": "text", "text": "Draft a t-shirt."}));
-        assert_eq!(prompt["params"]["prompt"][1], json!({"type": "image", "mimeType": "image/png", "data": "AA=="}));
+        assert_eq!(
+            prompt["params"]["prompt"][0],
+            json!({"type": "text", "text": "Draft a t-shirt."})
+        );
+        assert_eq!(
+            prompt["params"]["prompt"][1],
+            json!({"type": "image", "mimeType": "image/png", "data": "AA=="})
+        );
         assert_eq!(session.state(), State::InTurn);
 
         let events = session.handle_at(chunk("Done: "), t0());
-        assert_eq!(events, vec![Event::Text("Done: ".into())], "the first delta opens the stretch");
+        assert_eq!(
+            events,
+            vec![Event::Text("Done: ".into())],
+            "the first delta opens the stretch"
+        );
         let events = session.handle_at(chunk("8 seams "), t0() + Duration::from_millis(10));
         assert!(events.is_empty(), "a delta inside the flush interval waits");
-        assert!(session.flush(t0() + Duration::from_millis(30)).is_empty(), "not due yet");
-        assert_eq!(session.flush(t0() + Duration::from_millis(60)), vec![Event::TextAppend("8 seams ".into())]);
+        assert!(
+            session.flush(t0() + Duration::from_millis(30)).is_empty(),
+            "not due yet"
+        );
+        assert_eq!(
+            session.flush(t0() + Duration::from_millis(60)),
+            vec![Event::TextAppend("8 seams ".into())]
+        );
         let long = "x".repeat(FLUSH_CHARS + 1);
         assert_eq!(
             session.handle_at(chunk(&long), t0() + Duration::from_millis(61)),
             vec![Event::TextAppend(long)],
             "a buffer at FLUSH_CHARS goes at once"
         );
-        assert!(session.flush(t0() + Duration::from_millis(62)).is_empty(), "and only once");
+        assert!(
+            session.flush(t0() + Duration::from_millis(62)).is_empty(),
+            "and only once"
+        );
     }
 
     #[test]
@@ -1074,7 +1287,10 @@ mod tests {
         let mut session = ready();
         session.begin_turn("Draft a t-shirt.", &[]).unwrap();
         session.handle_at(chunk("Let me look. "), t0());
-        let events = session.handle_at(tool_call("c1", SCENE, json!({})), t0() + Duration::from_millis(1));
+        let events = session.handle_at(
+            tool_call("c1", SCENE, json!({})),
+            t0() + Duration::from_millis(1),
+        );
         assert_eq!(
             events,
             vec![started("c1", SCENE, json!({}))],
@@ -1082,23 +1298,51 @@ mod tests {
         );
         assert_eq!(session.open_tools().collect::<Vec<_>>(), ["c1"]);
         // A second card, and text, between the first card and its result.
-        session.handle_at(tool_call("c2", "mcp__fashioncraft__draft_garment", json!({"kind": "tshirt"})), t0());
+        session.handle_at(
+            tool_call(
+                "c2",
+                "mcp__fashioncraft__draft_garment",
+                json!({"kind": "tshirt"}),
+            ),
+            t0(),
+        );
         session.handle_at(chunk("Drafting. "), t0());
         session.handle_at(chunk("Again. "), t0());
         assert_eq!(
-            session.handle_at(tool_update("c1", SCENE, "completed", "{\"avatar\":{}}"), t0()),
+            session.handle_at(
+                tool_update("c1", SCENE, "completed", "{\"avatar\":{}}"),
+                t0()
+            ),
             vec![finished("c1", SCENE, "{\"avatar\":{}}", false)],
             "c1 is found by its id, not as the last card, and the text after c2 is left open"
         );
         assert_eq!(session.open_tools().collect::<Vec<_>>(), ["c2"]);
-        let events = session.handle_at(tool_update("c2", "mcp__fashioncraft__draft_garment", "failed", ""), t0());
+        let events = session.handle_at(
+            tool_update("c2", "mcp__fashioncraft__draft_garment", "failed", ""),
+            t0(),
+        );
         assert_eq!(
             events,
             vec![finished("c2", "mcp__fashioncraft__draft_garment", "", true)],
             "the stretch of text after c2's card stays open for more"
         );
-        let events = session.handle_at(Incoming::Reply { id: 3, result: Ok(json!({"stopReason": "end_turn"})) }, t0());
-        assert_eq!(events, vec![Event::TextAppend("Again. ".into()), Event::TurnEnded { reason: "end_turn".into(), error: false }]);
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: 3,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+            t0(),
+        );
+        assert_eq!(
+            events,
+            vec![
+                Event::TextAppend("Again. ".into()),
+                Event::TurnEnded {
+                    reason: "end_turn".into(),
+                    error: false
+                }
+            ]
+        );
         assert!(session.open_tools().next().is_none());
     }
 
@@ -1106,10 +1350,17 @@ mod tests {
     fn a_tool_whose_start_never_came_opens_then_ends() {
         let mut session = ready();
         session.begin_turn("Simulate.", &[]).unwrap();
-        let events = session.handle_at(tool_update("c9", "mcp__fashioncraft__simulate", "completed", "settled"), t0());
+        let events = session.handle_at(
+            tool_update("c9", "mcp__fashioncraft__simulate", "completed", "settled"),
+            t0(),
+        );
         assert_eq!(events.len(), 2);
-        assert!(matches!(&events[0], Event::ToolStarted { id, name, .. } if id == "c9" && name == "mcp__fashioncraft__simulate"));
-        assert!(matches!(&events[1], Event::ToolFinished { id, is_error: false, text, .. } if id == "c9" && text == "settled"));
+        assert!(
+            matches!(&events[0], Event::ToolStarted { id, name, .. } if id == "c9" && name == "mcp__fashioncraft__simulate")
+        );
+        assert!(
+            matches!(&events[1], Event::ToolFinished { id, is_error: false, text, .. } if id == "c9" && text == "settled")
+        );
         assert!(session.open_tools().next().is_none());
     }
 
@@ -1119,7 +1370,10 @@ mod tests {
         session.begin_turn("Look.", &[]).unwrap();
         let events = session.handle_at(tool_call("c1", SCENE, json!({})), t0());
         assert_eq!(events, vec![started("c1", SCENE, json!({}))]);
-        let again = update("tool_call", json!({"toolCallId": "c1", "title": SCENE, "status": "in_progress"}));
+        let again = update(
+            "tool_call",
+            json!({"toolCallId": "c1", "title": SCENE, "status": "in_progress"}),
+        );
         assert!(session.handle_at(again, t0()).is_empty());
         assert_eq!(session.open_tools().collect::<Vec<_>>(), ["c1"]);
     }
@@ -1129,16 +1383,35 @@ mod tests {
         let mut session = ready();
         session.begin_turn("Look.", &[]).unwrap();
         session.handle_at(thought("I should read the scene first. "), t0());
-        let events = session.handle_at(tool_call("c1", SCENE, json!({})), t0() + Duration::from_millis(1));
+        let events = session.handle_at(
+            tool_call("c1", SCENE, json!({})),
+            t0() + Duration::from_millis(1),
+        );
         assert_eq!(
             events,
-            vec![Event::Thought("I should read the scene first. ".into()), started("c1", SCENE, json!({}))],
+            vec![
+                Event::Thought("I should read the scene first. ".into()),
+                started("c1", SCENE, json!({}))
+            ],
             "reasoning before the card"
         );
         session.handle_at(thought("While it runs…"), t0() + Duration::from_millis(2));
-        assert!(session.flush(t0() + Duration::from_secs(1)).is_empty(), "reasoning during a tool call waits");
-        let events = session.handle_at(tool_update("c1", SCENE, "completed", "ok"), t0() + Duration::from_secs(2));
-        assert_eq!(events, vec![finished("c1", SCENE, "ok", false), Event::Thought("While it runs…".into())], "then shows after the result");
+        assert!(
+            session.flush(t0() + Duration::from_secs(1)).is_empty(),
+            "reasoning during a tool call waits"
+        );
+        let events = session.handle_at(
+            tool_update("c1", SCENE, "completed", "ok"),
+            t0() + Duration::from_secs(2),
+        );
+        assert_eq!(
+            events,
+            vec![
+                finished("c1", SCENE, "ok", false),
+                Event::Thought("While it runs…".into())
+            ],
+            "then shows after the result"
+        );
     }
 
     #[test]
@@ -1148,7 +1421,10 @@ mod tests {
         assert_eq!(prompt["id"], 3);
         assert_eq!(prompt["method"], "session/prompt");
         assert_eq!(prompt["params"]["sessionId"], "pi-1");
-        session.handle_at(tool_call("c1", "mcp__fashioncraft__simulate", json!({})), t0());
+        session.handle_at(
+            tool_call("c1", "mcp__fashioncraft__simulate", json!({})),
+            t0(),
+        );
         assert_eq!(
             session.handle_at(chunk("Simulating…"), t0()),
             vec![Event::Text("Simulating…".into())],
@@ -1156,27 +1432,51 @@ mod tests {
         );
         assert!(session.cancel().is_some());
         let events = session.handle_at(
-            Incoming::Reply { id: 3, result: Err((-32000, "Pi exited (1)".into())) },
+            Incoming::Reply {
+                id: 3,
+                result: Err((-32000, "Pi exited (1)".into())),
+            },
             t0() + Duration::from_millis(2),
         );
         assert_eq!(
             events,
             vec![
                 finished("c1", "mcp__fashioncraft__simulate", OUTCOME_UNKNOWN, true),
-                Event::TurnEnded { reason: "Pi exited (1)".into(), error: true }
+                Event::TurnEnded {
+                    reason: "Pi exited (1)".into(),
+                    error: true
+                }
             ]
         );
         assert_eq!(session.state(), State::Ready);
-        assert!(session.cancel().is_none(), "nothing to cancel once the turn ended");
-        assert!(session.begin_turn("Continue.", &[]).is_ok(), "the next message can go");
+        assert!(
+            session.cancel().is_none(),
+            "nothing to cancel once the turn ended"
+        );
+        assert!(
+            session.begin_turn("Continue.", &[]).is_ok(),
+            "the next message can go"
+        );
     }
 
     #[test]
     fn a_normal_end_names_its_stop_reason() {
         let mut session = ready();
         session.begin_turn("Simulate.", &[]).unwrap();
-        let events = session.handle_at(Incoming::Reply { id: 3, result: Ok(json!({"stopReason": "cancelled"})) }, t0());
-        assert_eq!(events, vec![Event::TurnEnded { reason: "cancelled".into(), error: false }]);
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: 3,
+                result: Ok(json!({"stopReason": "cancelled"})),
+            },
+            t0(),
+        );
+        assert_eq!(
+            events,
+            vec![Event::TurnEnded {
+                reason: "cancelled".into(),
+                error: false
+            }]
+        );
     }
 
     #[test]
@@ -1191,19 +1491,48 @@ mod tests {
                        "_meta": {"notice": true}}),
             )
         };
-        assert!(session.handle_at(notice("completed", ""), t0()).is_empty(), "no text yet: nothing to say");
+        assert!(
+            session.handle_at(notice("completed", ""), t0()).is_empty(),
+            "no text yet: nothing to say"
+        );
         let said = "The same simulate call failed twice. Do not repeat it.";
-        assert_eq!(session.handle_at(notice("completed", said), t0()), vec![Event::Notice(said.into())]);
-        assert!(session.handle_at(notice("completed", said), t0()).is_empty(), "and not twice");
-        assert!(session.open_tools().next().is_none(), "a notice is not a tool card");
+        assert_eq!(
+            session.handle_at(notice("completed", said), t0()),
+            vec![Event::Notice(said.into())]
+        );
+        assert!(
+            session
+                .handle_at(notice("completed", said), t0())
+                .is_empty(),
+            "and not twice"
+        );
+        assert!(
+            session.open_tools().next().is_none(),
+            "a notice is not a tool card"
+        );
         // One that never gets its text is said by its title when the turn ends.
         let title = "The same call failed twice: change approach";
         session.handle_at(
             update("tool_call", json!({"toolCallId": "loop-2", "title": title, "status": "completed", "content": [], "_meta": {"notice": true}})),
             t0(),
         );
-        let events = session.handle_at(Incoming::Reply { id: 3, result: Ok(json!({"stopReason": "end_turn"})) }, t0());
-        assert_eq!(events, vec![Event::Notice(title.into()), Event::TurnEnded { reason: "end_turn".into(), error: false }]);
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: 3,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+            t0(),
+        );
+        assert_eq!(
+            events,
+            vec![
+                Event::Notice(title.into()),
+                Event::TurnEnded {
+                    reason: "end_turn".into(),
+                    error: false
+                }
+            ]
+        );
     }
 
     #[test]
@@ -1222,10 +1551,27 @@ mod tests {
         let mut session = ready();
         session.begin_turn("Fix it.", &[]).unwrap();
         assert!(session.handle_at(opening, t0()).is_empty());
-        assert_eq!(session.handle_at(text, t0()), vec![Event::Notice(said.into())], "a notice, never an empty card");
+        assert_eq!(
+            session.handle_at(text, t0()),
+            vec![Event::Notice(said.into())],
+            "a notice, never an empty card"
+        );
         assert!(session.open_tools().next().is_none());
-        let events = session.handle_at(Incoming::Reply { id: 3, result: Ok(json!({"stopReason": "end_turn"})) }, t0());
-        assert_eq!(events, vec![Event::TurnEnded { reason: "end_turn".into(), error: false }], "and not said twice at the end");
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: 3,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+            t0(),
+        );
+        assert_eq!(
+            events,
+            vec![Event::TurnEnded {
+                reason: "end_turn".into(),
+                error: false
+            }],
+            "and not said twice at the end"
+        );
     }
 
     #[test]
@@ -1235,12 +1581,28 @@ mod tests {
         session.handle_at(tool_call("c1", SCENE, json!({})), t0());
         session.handle_at(thought("Still thinking while it runs. "), t0());
         // Text that opens a new stretch while the card is open: no reasoning leaks before it.
-        assert_eq!(session.handle_at(chunk("Here is what I found. "), t0()), vec![Event::Text("Here is what I found. ".into())]);
+        assert_eq!(
+            session.handle_at(chunk("Here is what I found. "), t0()),
+            vec![Event::Text("Here is what I found. ".into())]
+        );
         // A cancelled turn: the card closes first, the reasoning shows after it.
-        let events = session.handle_at(Incoming::Reply { id: 3, result: Ok(json!({"stopReason": "cancelled"})) }, t0());
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: 3,
+                result: Ok(json!({"stopReason": "cancelled"})),
+            },
+            t0(),
+        );
         assert_eq!(
             events,
-            vec![finished("c1", SCENE, OUTCOME_UNKNOWN, true), Event::Thought("Still thinking while it runs. ".into()), Event::TurnEnded { reason: "cancelled".into(), error: false }]
+            vec![
+                finished("c1", SCENE, OUTCOME_UNKNOWN, true),
+                Event::Thought("Still thinking while it runs. ".into()),
+                Event::TurnEnded {
+                    reason: "cancelled".into(),
+                    error: false
+                }
+            ]
         );
         // And when the card ends normally, the reasoning follows the result.
         let mut session = ready();
@@ -1249,7 +1611,10 @@ mod tests {
         session.handle_at(thought("Wait for it."), t0());
         assert_eq!(
             session.handle_at(tool_update("c1", SCENE, "completed", "ok"), t0()),
-            vec![finished("c1", SCENE, "ok", false), Event::Thought("Wait for it.".into())]
+            vec![
+                finished("c1", SCENE, "ok", false),
+                Event::Thought("Wait for it.".into())
+            ]
         );
     }
 
@@ -1259,17 +1624,38 @@ mod tests {
         session.begin_turn("Draft a dress.", &[]).unwrap();
         let steer = session.steer("Ask for the simpler way.").unwrap();
         assert_eq!(steer["method"], "session/prompt");
-        assert_eq!(steer["params"]["_meta"]["steer"], true, "ACP's _meta is a member of params");
+        assert_eq!(
+            steer["params"]["_meta"]["steer"], true,
+            "ACP's _meta is a member of params"
+        );
         assert!(steer.get("_meta").is_none());
-        assert_eq!(steer["params"]["prompt"][0]["text"], "Ask for the simpler way.");
+        assert_eq!(
+            steer["params"]["prompt"][0]["text"],
+            "Ask for the simpler way."
+        );
         let events = session.handle_at(
-            Incoming::Reply { id: steer["id"].as_u64().unwrap(), result: Ok(json!({"stopReason": "end_turn", "_meta": {"steered": true}})) },
+            Incoming::Reply {
+                id: steer["id"].as_u64().unwrap(),
+                result: Ok(json!({"stopReason": "end_turn", "_meta": {"steered": true}})),
+            },
             t0(),
         );
         assert!(events.is_empty(), "a steered prompt's reply ends nothing");
         assert_eq!(session.state(), State::InTurn);
-        let events = session.handle_at(Incoming::Reply { id: 3, result: Ok(json!({"stopReason": "end_turn"})) }, t0());
-        assert_eq!(events, vec![Event::TurnEnded { reason: "end_turn".into(), error: false }]);
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: 3,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+            t0(),
+        );
+        assert_eq!(
+            events,
+            vec![Event::TurnEnded {
+                reason: "end_turn".into(),
+                error: false
+            }]
+        );
         assert!(session.steer("late").is_err(), "nothing to steer once idle");
     }
 
@@ -1277,7 +1663,15 @@ mod tests {
     fn a_refused_setting_and_an_unserved_request_are_told_not_hidden() {
         let mut session = Session::new();
         session.initialize("fashioncraft", "0.2.9");
-        session.handle_at(Incoming::Reply { id: 1, result: Ok(json!({"agentInfo": {"name": "fashioncraft-pi", "title": "Pi (fashioncraft)"}})) }, t0());
+        session.handle_at(
+            Incoming::Reply {
+                id: 1,
+                result: Ok(
+                    json!({"agentInfo": {"name": "fashioncraft-pi", "title": "Pi (fashioncraft)"}}),
+                ),
+            },
+            t0(),
+        );
         session.open("/work", &[], None, None).unwrap();
         let events = session.handle_at(
             Incoming::Reply {
@@ -1286,7 +1680,15 @@ mod tests {
             },
             t0(),
         );
-        let [Event::Ready { session_id, agent, meta, config }] = events.as_slice() else {
+        let [
+            Event::Ready {
+                session_id,
+                agent,
+                meta,
+                config,
+            },
+        ] = events.as_slice()
+        else {
             panic!("{events:?}");
         };
         assert_eq!(session_id, "pi-1");
@@ -1298,11 +1700,47 @@ mod tests {
 
         let set = session.set_config("thinkingLevel", "low").unwrap();
         assert_eq!(set["method"], "session/set_config_option");
-        assert_eq!(set["params"], json!({"sessionId": "pi-1", "configId": "thinkingLevel", "value": "low"}));
-        let events = session.handle_at(Incoming::Reply { id: set["id"].as_u64().unwrap(), result: Err((-32602, "unsupported reasoning level".into())) }, t0());
-        assert_eq!(events, vec![Event::Notice("The agent refused the setting: unsupported reasoning level".into())]);
+        assert_eq!(
+            set["params"],
+            json!({"sessionId": "pi-1", "configId": "thinkingLevel", "value": "low"})
+        );
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: set["id"].as_u64().unwrap(),
+                result: Err((-32602, "unsupported reasoning level".into())),
+            },
+            t0(),
+        );
+        assert_eq!(
+            events,
+            vec![Event::Notice(
+                "The agent refused the setting: unsupported reasoning level".into()
+            )]
+        );
+        // A confirmed setting: the snapshot, then what the agent is now.
+        let set = session.set_config("thinkingLevel", "low").unwrap();
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: set["id"].as_u64().unwrap(),
+                result: Ok(json!({"configOptions": [{"type": "select", "id": "thinkingLevel", "name": "R", "currentValue": "low", "options": [{"value": "low", "name": "low"}, {"value": "max", "name": "max"}]}], "_meta": {"pi": {"model": "zai/glm-5.4", "thinking": "low"}}})),
+            },
+            t0(),
+        );
+        assert!(
+            matches!(&events[0], Event::ConfigOptions(options) if options[0].current.as_deref() == Some("low"))
+        );
+        assert_eq!(
+            events[1],
+            Event::Meta(json!({"pi": {"model": "zai/glm-5.4", "thinking": "low"}}))
+        );
         let events = session.handle_at(line(r#"{"jsonrpc":"2.0","id":5,"method":"fs/read_text_file","params":{"path":"/etc/passwd"}}"#), t0());
-        assert_eq!(events, vec![Event::Unsupported { id: json!(5), method: "fs/read_text_file".into() }]);
+        assert_eq!(
+            events,
+            vec![Event::Unsupported {
+                id: json!(5),
+                method: "fs/read_text_file".into()
+            }]
+        );
         assert_eq!(
             session.permission_reply(json!(5), None),
             json!({"jsonrpc": "2.0", "id": 5, "result": {"outcome": {"outcome": "cancelled"}}})
@@ -1316,35 +1754,87 @@ mod tests {
     #[test]
     fn a_session_that_cannot_open_fails_and_a_stale_reply_is_not_ours() {
         let mut session = Session::new();
-        assert!(session.open("/", &[], None, None).is_err(), "not initialized");
+        assert!(
+            session.open("/", &[], None, None).is_err(),
+            "not initialized"
+        );
         session.initialize("fashioncraft", "0.2.9");
         assert_eq!(
-            session.handle_at(Incoming::Reply { id: 1, result: Err((-32603, "Pi did not start".into())) }, t0()),
-            vec![Event::Failed("The agent did not start: Pi did not start".into())]
+            session.handle_at(
+                Incoming::Reply {
+                    id: 1,
+                    result: Err((-32603, "Pi did not start".into()))
+                },
+                t0()
+            ),
+            vec![Event::Failed(
+                "The agent did not start: Pi did not start".into()
+            )]
         );
         assert_eq!(session.state(), State::Starting);
         let mut session = ready();
-        assert!(session.handle_at(Incoming::Reply { id: 99, result: Ok(json!({"stopReason": "end_turn"})) }, t0()).is_empty());
+        assert!(
+            session
+                .handle_at(
+                    Incoming::Reply {
+                        id: 99,
+                        result: Ok(json!({"stopReason": "end_turn"}))
+                    },
+                    t0()
+                )
+                .is_empty()
+        );
         assert!(session.begin_turn("x", &[]).is_ok());
-        let events = session.handle_at(Incoming::Reply { id: 3, result: Ok(json!({"stopReason": "end_turn"})) }, t0());
-        assert!(matches!(events.as_slice(), [Event::TurnEnded { error: false, .. }]));
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: 3,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+            t0(),
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [Event::TurnEnded { error: false, .. }]
+        ));
     }
 
     #[test]
     fn a_session_load_replays_before_its_reply() {
         let mut session = Session::new();
         session.initialize("fashioncraft", "0.2.9");
-        session.handle_at(Incoming::Reply { id: 1, result: Ok(json!({"agentInfo": {"title": "Pi (fashioncraft)"}})) }, t0());
-        let load = session.open("/work", &[], Some("note"), Some("pi-7")).unwrap();
+        session.handle_at(
+            Incoming::Reply {
+                id: 1,
+                result: Ok(json!({"agentInfo": {"title": "Pi (fashioncraft)"}})),
+            },
+            t0(),
+        );
+        let load = session
+            .open("/work", &[], Some("note"), Some("pi-7"))
+            .unwrap();
         assert_eq!(load["method"], "session/load");
         assert_eq!(load["params"]["sessionId"], "pi-7");
         // The agent replays what was said before it answers the load.
-        let events = session.handle_at(Incoming::UserText { text: "Draft a skirt.".into() }, t0());
+        let events = session.handle_at(
+            Incoming::UserText {
+                text: "Draft a skirt.".into(),
+            },
+            t0(),
+        );
         assert_eq!(events, vec![Event::User("Draft a skirt.".into())]);
-        assert_eq!(session.handle_at(chunk("Skirt drafted."), t0()), vec![Event::Text("Skirt drafted.".into())]);
+        assert_eq!(
+            session.handle_at(chunk("Skirt drafted."), t0()),
+            vec![Event::Text("Skirt drafted.".into())]
+        );
         // A card the replay opened and never closed is closed before the session is Ready.
         session.handle_at(tool_call("c5", SCENE, json!({})), t0());
-        let events = session.handle_at(Incoming::Reply { id: 2, result: Ok(json!({"sessionId": "pi-7"})) }, t0());
+        let events = session.handle_at(
+            Incoming::Reply {
+                id: 2,
+                result: Ok(json!({"sessionId": "pi-7"})),
+            },
+            t0(),
+        );
         assert_eq!(events.len(), 2, "{events:?}");
         assert_eq!(events[0], finished("c5", SCENE, OUTCOME_UNKNOWN, true));
         assert!(matches!(&events[1], Event::Ready { session_id, .. } if session_id == "pi-7"));
@@ -1357,37 +1847,72 @@ mod tests {
         let mut session = Session::new();
         let initialize = session.initialize("fashioncraft", "0.2.9");
         assert_eq!(initialize["params"]["protocolVersion"], 1);
-        assert_eq!(initialize["params"]["clientCapabilities"], json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}));
+        assert_eq!(
+            initialize["params"]["clientCapabilities"],
+            json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false})
+        );
         assert_eq!(initialize["params"]["clientInfo"]["name"], "fashioncraft");
         assert!(initialize.get("_meta").is_none());
-        session.handle_at(Incoming::Reply { id: 1, result: Ok(json!({"agentInfo": {"name": "x", "title": "X"}})) }, t0());
-        let servers = [json!({"name": "fashioncraft", "command": "/bin/fashioncraft-cli", "args": ["mcp", "--chat"], "env": {"A": "1"}})];
-        let new = session.open("/work", &servers, Some("FashionCraft: …"), None).unwrap();
+        session.handle_at(
+            Incoming::Reply {
+                id: 1,
+                result: Ok(json!({"agentInfo": {"name": "x", "title": "X"}})),
+            },
+            t0(),
+        );
+        let servers = [
+            json!({"name": "fashioncraft", "command": "/bin/fashioncraft-cli", "args": ["mcp", "--chat"], "env": {"A": "1"}}),
+        ];
+        let new = session
+            .open("/work", &servers, Some("FashionCraft: …"), None)
+            .unwrap();
         assert_eq!(new["method"], "session/new");
         assert_eq!(new["params"]["cwd"], "/work");
         assert_eq!(new["params"]["mcpServers"], json!(servers));
-        assert_eq!(new["params"]["systemPrompt"], json!({"mode": "append", "content": [{"type": "text", "text": "FashionCraft: …"}]}));
+        assert_eq!(
+            new["params"]["systemPrompt"],
+            json!({"mode": "append", "content": [{"type": "text", "text": "FashionCraft: …"}]})
+        );
         let load = session.open("/work", &servers, None, Some("pi-1")).unwrap();
         assert_eq!(load["method"], "session/load");
         assert_eq!(load["params"]["sessionId"], "pi-1");
         assert!(load["params"].get("systemPrompt").is_none());
-        session.handle_at(Incoming::Reply { id: 3, result: Ok(json!({"sessionId": "pi-1"})) }, t0());
+        session.handle_at(
+            Incoming::Reply {
+                id: 3,
+                result: Ok(json!({"sessionId": "pi-1"})),
+            },
+            t0(),
+        );
         session.begin_turn("x", &[]).unwrap();
         let cancel = session.cancel().unwrap();
-        assert_eq!(cancel, json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "pi-1"}}));
+        assert_eq!(
+            cancel,
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "pi-1"}})
+        );
         assert!(cancel.get("id").is_none(), "a notification gets no id");
     }
 
     #[test]
     fn a_permission_question_parses_with_its_options() {
         assert_eq!(
-            line(r#"{"jsonrpc":"2.0","id":"q1","method":"session/request_permission","params":{"toolCall":{"toolCallId":"c1","title":"Read a file","kind":"read"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"reject","name":"Deny","kind":"reject_once"}]}}"#),
+            line(
+                r#"{"jsonrpc":"2.0","id":"q1","method":"session/request_permission","params":{"toolCall":{"toolCallId":"c1","title":"Read a file","kind":"read"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"reject","name":"Deny","kind":"reject_once"}]}}"#
+            ),
             Incoming::Permission {
                 id: json!("q1"),
                 title: "Read a file".into(),
                 options: vec![
-                    PermissionOption { id: "allow".into(), name: "Allow".into(), kind: "allow_once".into() },
-                    PermissionOption { id: "reject".into(), name: "Deny".into(), kind: "reject_once".into() }
+                    PermissionOption {
+                        id: "allow".into(),
+                        name: "Allow".into(),
+                        kind: "allow_once".into()
+                    },
+                    PermissionOption {
+                        id: "reject".into(),
+                        name: "Deny".into(),
+                        kind: "reject_once".into()
+                    }
                 ]
             }
         );
@@ -1396,31 +1921,78 @@ mod tests {
     #[test]
     fn a_peer_message_opens_a_turn_that_turn_ended_closes() {
         let mut session = ready();
-        let peer = update("peer_message", json!({"peer": {"id": "agent-1", "name": "@agent-1"}, "content": {"type": "text", "text": "Check the seams."}}));
-        assert_eq!(session.handle_at(peer, t0()), vec![Event::Peer { from: "@agent-1".into(), text: "Check the seams.".into() }]);
-        assert_eq!(session.state(), State::InTurn, "a peer's message is a turn of its own");
-        assert!(session.begin_turn("mine", &[]).is_err(), "the person's message meanwhile steers, it does not start a turn");
+        let peer = update(
+            "peer_message",
+            json!({"peer": {"id": "agent-1", "name": "@agent-1"}, "content": {"type": "text", "text": "Check the seams."}}),
+        );
+        assert_eq!(
+            session.handle_at(peer, t0()),
+            vec![Event::Peer {
+                from: "@agent-1".into(),
+                text: "Check the seams.".into()
+            }]
+        );
+        assert_eq!(
+            session.state(),
+            State::InTurn,
+            "a peer's message is a turn of its own"
+        );
+        assert!(
+            session.begin_turn("mine", &[]).is_err(),
+            "the person's message meanwhile steers, it does not start a turn"
+        );
         assert!(session.steer("wait, use the back view").is_ok());
         let ended = update("turn_ended", json!({"stopReason": "end_turn"}));
-        assert_eq!(session.handle_at(ended, t0()), vec![Event::TurnEnded { reason: "end_turn".into(), error: false }]);
+        assert_eq!(
+            session.handle_at(ended, t0()),
+            vec![Event::TurnEnded {
+                reason: "end_turn".into(),
+                error: false
+            }]
+        );
         assert_eq!(session.state(), State::Ready);
         // A peer's turn that fails is said to have failed.
         session.handle_at(update("peer_message", json!({"peer": {"id": "agent-1"}, "content": {"type": "text", "text": "Try again."}})), t0());
         let failed = update("turn_ended", json!({"stopReason": "error"}));
-        assert_eq!(session.handle_at(failed, t0()), vec![Event::TurnEnded { reason: "error".into(), error: true }]);
+        assert_eq!(
+            session.handle_at(failed, t0()),
+            vec![Event::TurnEnded {
+                reason: "error".into(),
+                error: true
+            }]
+        );
         // A nameless peer goes by its id.
-        assert!(matches!(update("peer_message", json!({"peer": {"id": "watch"}, "content": {"type": "text", "text": "Still there?"}})), Incoming::Peer { from, .. } if from == "watch"));
+        assert!(
+            matches!(update("peer_message", json!({"peer": {"id": "watch"}, "content": {"type": "text", "text": "Still there?"}})), Incoming::Peer { from, .. } if from == "watch")
+        );
     }
 
     #[test]
     fn abandoning_a_turn_closes_it_from_our_side() {
         let mut session = ready();
         session.begin_turn("Draft.", &[]).unwrap();
-        session.handle_at(tool_call("c1", "mcp__fashioncraft__draft_garment", json!({})), t0());
+        session.handle_at(
+            tool_call("c1", "mcp__fashioncraft__draft_garment", json!({})),
+            t0(),
+        );
         let events = session.abandon("Pi did not confirm the stop");
         assert_eq!(events.len(), 2);
-        assert_eq!(events[0], finished("c1", "mcp__fashioncraft__draft_garment", OUTCOME_UNKNOWN, true));
-        assert_eq!(events[1], Event::TurnEnded { reason: "Pi did not confirm the stop".into(), error: true });
+        assert_eq!(
+            events[0],
+            finished(
+                "c1",
+                "mcp__fashioncraft__draft_garment",
+                OUTCOME_UNKNOWN,
+                true
+            )
+        );
+        assert_eq!(
+            events[1],
+            Event::TurnEnded {
+                reason: "Pi did not confirm the stop".into(),
+                error: true
+            }
+        );
         assert_eq!(session.state(), State::Ready);
         assert!(session.abandon("again").is_empty());
     }
@@ -1429,9 +2001,13 @@ mod tests {
     fn tool_output_is_capped_on_a_character_boundary() {
         let mut session = ready();
         session.begin_turn("x", &[]).unwrap();
-        let events = session.handle_at(tool_update("c1", "t", "completed", &"é".repeat(MAX_OUTPUT + 50)), t0());
+        let events = session.handle_at(
+            tool_update("c1", "t", "completed", &"é".repeat(MAX_OUTPUT + 50)),
+            t0(),
+        );
         // A result whose start never came opens its card first.
-        let [Event::ToolStarted { .. }, Event::ToolFinished { text, .. }] = events.as_slice() else {
+        let [Event::ToolStarted { .. }, Event::ToolFinished { text, .. }] = events.as_slice()
+        else {
             panic!("{events:?}");
         };
         assert_eq!(text.chars().count(), MAX_OUTPUT + 1);
@@ -1439,9 +2015,15 @@ mod tests {
         assert_eq!(shorten("ééé", 2), "éé…");
         assert_eq!(shorten("ok", 2), "ok");
         // A failed call whose text is only in rawOutput still explains itself.
-        let failed = update("tool_call_update", json!({"toolCallId": "c2", "status": "failed", "rawOutput": {"error": {"message": "spawn ENOENT"}}}));
+        let failed = update(
+            "tool_call_update",
+            json!({"toolCallId": "c2", "status": "failed", "rawOutput": {"error": {"message": "spawn ENOENT"}}}),
+        );
         assert!(matches!(failed, Incoming::Tool { output: Some(t), .. } if t == "spawn ENOENT"));
-        let image = update("tool_call_update", json!({"toolCallId": "c3", "status": "completed", "content": [{"type": "image", "data": "AA==", "mimeType": "image/png"}]}));
+        let image = update(
+            "tool_call_update",
+            json!({"toolCallId": "c3", "status": "completed", "content": [{"type": "image", "data": "AA==", "mimeType": "image/png"}]}),
+        );
         assert!(matches!(image, Incoming::Tool { output: Some(t), .. } if t == "[image]"));
     }
 
@@ -1452,24 +2034,64 @@ mod tests {
             Incoming::Tool { name: Some(n), title: Some(t), .. } if n == "mcp__fashioncraft__simulate" && t == "mcp__fashioncraft__simulate"
         ));
         assert!(matches!(
-            update("tool_call", json!({"toolCallId": "c2", "title": "Running the simulation", "status": "pending"})),
+            update(
+                "tool_call",
+                json!({"toolCallId": "c2", "title": "Running the simulation", "status": "pending"})
+            ),
             Incoming::Tool { name: None, .. }
         ));
     }
 
     #[test]
     fn replayed_user_text_and_status_pass_through() {
-        assert_eq!(update("user_message_chunk", json!({"content": {"type": "text", "text": "Draft a skirt."}})), Incoming::UserText { text: "Draft a skirt.".into() });
-        assert_eq!(line(r#"{"jsonrpc":"2.0","method":"_auth/status_update","params":{"authStatus":{"label":"Not logged in"}}}"#), Incoming::AuthStatus("Not logged in".into()));
-        assert_eq!(update("current_model_update", json!({"currentModelId": "zai/glm-5.4"})), Incoming::ModelChanged("zai/glm-5.4".into()));
         assert_eq!(
-            update("config_option_update", json!({"configOptions": [{"type": "select", "id": "model", "name": "Modèle", "currentValue": "a", "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]}]})),
-            Incoming::ConfigOptions(vec![ConfigOption { id: "model".into(), name: "Modèle".into(), current: Some("a".into()), choices: vec![("a".into(), "A".into()), ("b".into(), "B".into())] }])
+            update(
+                "user_message_chunk",
+                json!({"content": {"type": "text", "text": "Draft a skirt."}})
+            ),
+            Incoming::UserText {
+                text: "Draft a skirt.".into()
+            }
+        );
+        assert_eq!(
+            line(
+                r#"{"jsonrpc":"2.0","method":"_auth/status_update","params":{"authStatus":{"label":"Not logged in"}}}"#
+            ),
+            Incoming::AuthStatus("Not logged in".into())
+        );
+        assert_eq!(
+            update(
+                "current_model_update",
+                json!({"currentModelId": "zai/glm-5.4"})
+            ),
+            Incoming::ModelChanged("zai/glm-5.4".into())
+        );
+        assert_eq!(
+            update(
+                "config_option_update",
+                json!({"configOptions": [{"type": "select", "id": "model", "name": "Modèle", "currentValue": "a", "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]}]})
+            ),
+            Incoming::ConfigOptions(vec![ConfigOption {
+                id: "model".into(),
+                name: "Modèle".into(),
+                current: Some("a".into()),
+                choices: vec![("a".into(), "A".into()), ("b".into(), "B".into())]
+            }])
         );
         let mut session = ready();
-        let events = session.handle_at(Incoming::UserText { text: "Draft a skirt.".into() }, t0());
+        let events = session.handle_at(
+            Incoming::UserText {
+                text: "Draft a skirt.".into(),
+            },
+            t0(),
+        );
         assert_eq!(events, vec![Event::User("Draft a skirt.".into())]);
-        assert!(session.handle_at(chunk("text with no turn open"), t0()).is_empty(), "text outside a turn is nothing to show");
+        assert!(
+            session
+                .handle_at(chunk("text with no turn open"), t0())
+                .is_empty(),
+            "text outside a turn is nothing to show"
+        );
         assert!(session.handle_at(thought("nor a thought"), t0()).is_empty());
     }
 }

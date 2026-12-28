@@ -10,13 +10,26 @@
 //! listens on loopback and writes its port and a fresh token to [`CONNECTION_FILE`] in its
 //! session folder; the CLI reads that file before every call, so an MCP client's configuration
 //! holds no port and no token, and keeps working when FashionCraft restarts.
+//!
+//! The Assistant panel's own agent (Pi as an agent, over ACP) uses a second, chat-owned endpoint
+//! of the window: its port and token go to [`CHAT_CONNECTION_FILE`] beside the first file, and
+//! `fashioncraft-cli mcp --chat` reads that one instead. The two files, listeners and tokens are
+//! separate, so the chat works with the external-agents switch off and an external client's
+//! call never reaches the chat's queue.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
-/// The file in the session folder that says where an open window listens for agents.
+/// The file in the session folder that says where an open window listens for external MCP
+/// agents (the endpoint served while Settings › AI agents › Let AI agents use FashionCraft is
+/// on). Read by `fashioncraft-cli mcp` before every call.
 pub const CONNECTION_FILE: &str = "agent-connection.json";
+/// The file in the session folder that says where the open window's Assistant chat listens for
+/// its own agent's tools (Pi as an agent, over ACP). Written by the chat's own endpoint, apart
+/// from [`CONNECTION_FILE`], and read by `fashioncraft-cli mcp --chat` before every call; it
+/// works whether or not external agents are allowed.
+pub const CHAT_CONNECTION_FILE: &str = "agent-chat-token";
 /// The MCP protocol version this server speaks when a client asks for one it does not know.
 pub const MCP_VERSION: &str = "2025-06-18";
 
@@ -155,10 +168,12 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Writes the file readable by its owner only (on Unix), replacing any older one.
-    pub fn write(&self, dir: &Path) -> Result<(), String> {
+    /// Writes `file` in `dir` readable by its owner only (on Unix), replacing any older one:
+    /// [`CONNECTION_FILE`] for the external agents' endpoint, [`CHAT_CONNECTION_FILE`] for the
+    /// Assistant chat's own.
+    pub fn write_to(&self, dir: &Path, file: &str) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let path = dir.join(CONNECTION_FILE);
+        let path = dir.join(file);
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -170,11 +185,25 @@ impl Connection {
         let mut file = options.open(&path).map_err(|e| e.to_string())?;
         file.write_all(text.as_bytes()).map_err(|e| e.to_string())
     }
-    pub fn read(dir: &Path) -> Option<Self> {
-        serde_json::from_str(&std::fs::read_to_string(dir.join(CONNECTION_FILE)).ok()?).ok()
+    /// Reads the connection in `dir` from `file`, or `None` when the file is absent or unreadable.
+    pub fn read_from(dir: &Path, file: &str) -> Option<Self> {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(file)).ok()?).ok()
     }
+    /// Removes `file` from `dir`, if it is there.
+    pub fn remove_named(dir: &Path, file: &str) {
+        let _ = std::fs::remove_file(dir.join(file));
+    }
+    /// Writes the external agents' connection file, [`CONNECTION_FILE`].
+    pub fn write(&self, dir: &Path) -> Result<(), String> {
+        self.write_to(dir, CONNECTION_FILE)
+    }
+    /// Reads the external agents' connection file, [`CONNECTION_FILE`].
+    pub fn read(dir: &Path) -> Option<Self> {
+        Self::read_from(dir, CONNECTION_FILE)
+    }
+    /// Removes the external agents' connection file, [`CONNECTION_FILE`].
     pub fn remove(dir: &Path) {
-        let _ = std::fs::remove_file(dir.join(CONNECTION_FILE));
+        Self::remove_named(dir, CONNECTION_FILE);
     }
 }
 
@@ -1003,25 +1032,47 @@ pub trait AppLink {
     }
 }
 
-/// Calls the open window over loopback, reading the connection file before every call.
+/// Calls the open window over loopback, reading the connection file before every call (the
+/// window may have restarted, with a new port and token).
 pub struct WindowLink {
     pub dir: PathBuf,
+    /// Which connection file in `dir` to read: [`CONNECTION_FILE`] for the external agents'
+    /// endpoint, [`CHAT_CONNECTION_FILE`] for the Assistant chat's own.
+    pub file: &'static str,
     next: u64,
 }
 
 impl WindowLink {
+    /// The external agents' endpoint, written to `agent-connection.json` while Settings › AI
+    /// agents › Let AI agents use FashionCraft is on.
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, next: 1 }
+        Self {
+            dir,
+            file: CONNECTION_FILE,
+            next: 1,
+        }
+    }
+    /// The Assistant chat's own endpoint, written to `agent-chat-token` by the chat; its tools
+    /// are the agent's, whether or not external agents are allowed.
+    pub fn chat(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            file: CHAT_CONNECTION_FILE,
+            next: 1,
+        }
     }
 }
 
 impl AppLink for WindowLink {
     fn call(&mut self, name: &str, arguments: &Value) -> ToolResult {
-        let Some(connection) = Connection::read(&self.dir) else {
-            return ToolResult::error(
+        let Some(connection) = Connection::read_from(&self.dir, self.file) else {
+            return ToolResult::error(if self.file == CHAT_CONNECTION_FILE {
+                "FashionCraft's Assistant has no agent connected, or its window is closed. Connect \
+                 Pi (agent, ACP) in the Assistant and send a message again."
+            } else {
                 "FashionCraft is not open, or AI agents are off. Open FashionCraft and turn on \
-                 Settings › AI agents › Let AI agents use FashionCraft, then try again.",
-            );
+                 Settings › AI agents › Let AI agents use FashionCraft, then try again."
+            });
         };
         let id = self.next;
         self.next += 1;
@@ -1080,12 +1131,14 @@ pub fn handle_mcp(message: &Value, app: &mut dyn AppLink) -> Option<Value> {
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": tools().iter().filter(|t| app.offers(t)).map(|t| json!({
+        "tools/list" => Ok(
+            json!({"tools": tools().iter().filter(|t| app.offers(t)).map(|t| json!({
             "name": t.name,
             "description": t.description,
             "inputSchema": t.input_schema,
             "annotations": {"readOnlyHint": t.read_only()}
-        })).collect::<Vec<_>>()})),
+        })).collect::<Vec<_>>()}),
+        ),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             if !tools().iter().any(|t| t.name == name) {

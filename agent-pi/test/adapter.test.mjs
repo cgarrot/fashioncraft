@@ -100,7 +100,7 @@ const MCP_SERVER = { name: "fashioncraft", command: "fashioncraft-cli", args: ["
 
 test("initialize and session/new honour the contract, flags, environment and system prompt order", { timeout: 15_000 }, async (t) => {
   const before = listing(PKG);
-  const { dir, work, record, readJson, call } = fixture(t, { env: { PI_SECRET: "must-not-leak", PI_OFFLINE: "1", FASHIONCRAFT_CHAT_TOKEN: "chat-token-not-for-children" } });
+  const { dir, work, record, readJson, call } = fixture(t, { env: { PI_SECRET: "must-not-leak", PI_OFFLINE: "1", FASHIONCRAFT_CHAT_TOKEN: "chat-token-not-for-children", FASHIONCRAFT_DATA_DIR: "/tmp/isolated-session" } });
   const init = await call("initialize", { protocolVersion: 1 });
   assert.equal(init.result.agentInfo.name, "fashioncraft-pi");
   assert.equal(init.result.agentInfo.title, "Pi (fashioncraft)");
@@ -152,12 +152,14 @@ test("initialize and session/new honour the contract, flags, environment and sys
   assert.ok(instructions >= 0 && hostIndex > instructions, JSON.stringify(appended));
   assert.ok(appended[hostIndex].includes("APPENDED-NOTE"));
 
-  // Environment: PI_* filtered except PI_OFFLINE, FASHIONCRAFT_* filtered except ACP_*, isolated dir.
+  // Environment: PI_* filtered except PI_OFFLINE, FASHIONCRAFT_* filtered except ACP_* and the
+  // session folder (fashioncraft-cli mcp finds the window through it), isolated dir.
   const env = readJson("record.env.json");
   assert.equal(env.PI_CODING_AGENT_DIR, dir);
   assert.equal(env.PI_OFFLINE, "1");
   assert.equal(env.PI_SECRET, undefined);
   assert.equal(env.FASHIONCRAFT_CHAT_TOKEN, undefined);
+  assert.equal(env.FASHIONCRAFT_DATA_DIR, "/tmp/isolated-session");
   assert.ok(!JSON.stringify(env).includes("chat-token-not-for-children"));
   const servers = JSON.parse(env.FASHIONCRAFT_ACP_MCP_SERVERS);
   assert.deepEqual(servers, [{ name: "fashioncraft", command: "fashioncraft-cli", args: ["mcp", "--chat"], env: {} }]);

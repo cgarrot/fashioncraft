@@ -27,6 +27,7 @@ its header. **Connection** sets it up:
 | Gemini (Google) | The model name, as Google lists it | Google's OpenAI-compatible address | A Gemini API key, or `GEMINI_API_KEY` |
 | Gemini (Gemini CLI) | Leave blank for the Gemini CLI default, or enter a model | Detected on this computer | Your Gemini CLI login |
 | Antigravity (Google CLI) | Leave blank for the Antigravity default, or enter a model | Detected on this computer | Your Antigravity CLI (`agy`) login |
+| Pi (agent, ACP) | The agent's own model (nothing to type) | Detected on this computer | Your Pi login |
 | Local model | The name your server shows, for example `ollama list` | `http://localhost:11434/v1` (Ollama); LM Studio uses `http://localhost:1234/v1` | None |
 
 Leave the address empty to use the one shown. Any service with OpenAI's chat-completions API works
@@ -78,6 +79,26 @@ a list of objects, shows its fields (`side: array of {from_cm?: number, piece: s
 Antigravity's usual reasoning effort and the steps after it `--effort medium`; a small request
 asks for low, as with the other CLIs.
 
+**Pi as an agent (ACP).** Select **Pi (agent, ACP)** under Connection: the Assistant talks to
+your own Pi through FashionCraft's adapter (`agent-pi/`), and Pi works on the project with
+FashionCraft's tools, as the other connections do, but keeps the conversation itself. It needs
+Node 22 or newer and Pi (`npm install -g @earendil-works/pi-coding-agent`) with a model you are
+signed in to; the settings page says what it found. Pi runs with its own folder under
+FashionCraft's session folder: at the first message, FashionCraft copies your Pi's logins and
+default model into it, never its packages or extensions, and Pi runs there with FashionCraft's
+tools alone, so nothing of your Pi changes. The header's menus pick the model and the reasoning
+level among the ones your Pi offers; the header shows the one that answers. Its tools reach the
+window through the Assistant's own connection, so **Settings › AI agents** can stay off.
+Settings › Permissions apply to its steps as to the other connections': by default it asks before
+saving the project or writing a file, and the card offers Allow, Always in this project and No.
+What a tool returns as a picture (a check's view, a screenshot) shows in its card. What the
+agent says streams as it writes; its
+reasoning shows dim, one block per stretch of it; each tool call is a card you can open; what
+you type while it works waits and goes when the turn ends. **Stop** cancels the message and ends
+Pi if it does not answer within 8 s. Pictures go with a message as with the other connections
+(pasted, dropped, or chosen), and **View** beside the paperclip attaches a picture of the 3D view
+as the window shows it. New chat ends Pi; the next message starts it again.
+
 **Using it.** **Assistant** in the main toolbar (or the right-hand dock rail, [dock layout](ux-dock.md)) opens and closes it as a pinned drawer panel, rail flyout or floating window; while it is folded, a fuchsia
 dot on the button's vicuña means it is thinking or working and an amber one that it waits for you.
 
@@ -105,7 +126,7 @@ the model so with your next message. With pieces selected, the message box shows
 …**: the message is about them, and × takes them off until the selection changes. While it works,
 the step in progress shows its time (a simulation, how far it got of its seconds), and what you
 write then waits above the box and goes when the turn ends (× takes it back to change it).
-**Stop** ends the turn after the current step. Paste a picture or files with Cmd+V (Ctrl+V on Windows and
+**Stop** ends the turn after the current step (with Pi as an agent: the message is cancelled at once, or the agent is ended after 8 s without an answer). Paste a picture or files with Cmd+V (Ctrl+V on Windows and
 Linux) while the Assistant is open, wherever the focus is.
 
 **A new chat** says what the project holds and offers requests that fit it (a garment to go with
@@ -323,7 +344,8 @@ the project's notes (`project_notes`) or the window's saved settings (`render_se
 tool call to the open FashionCraft window over a loopback connection on `127.0.0.1`. Each call
 carries a random token that the window writes to `agent-connection.json` in its session folder,
 and only your user can read that file. When the window closes or the switch goes off, the file
-goes away.
+goes away. (`fashioncraft-cli mcp --chat` is the Assistant's agent's own: it reads the
+Assistant's `agent-chat-token` instead, which only its agent is given; it is not for MCP clients.)
 
 **Limits.**
 

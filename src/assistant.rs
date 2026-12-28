@@ -182,10 +182,13 @@ pub enum Provider {
     AntigravityCli,
     /// Any server with the OpenAI chat-completions API on this computer: Ollama, LM Studio…
     Local,
+    /// Pi as an agent: the adapter of `agent-pi/` speaks the Agent Client Protocol to the
+    /// Assistant and runs the tools itself (see `acp`). Its own model, no key of ours.
+    PiAgent,
 }
 
 impl Provider {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Anthropic,
         Self::ClaudeCli,
         Self::OpenAi,
@@ -194,6 +197,7 @@ impl Provider {
         Self::GeminiCli,
         Self::AntigravityCli,
         Self::Local,
+        Self::PiAgent,
     ];
 
     /// Whether this provider runs through a local CLI binary rather than HTTP.
@@ -202,6 +206,12 @@ impl Provider {
             self,
             Self::CodexCli | Self::ClaudeCli | Self::GeminiCli | Self::AntigravityCli
         )
+    }
+
+    /// Whether an agent answers through the Agent Client Protocol, owning the tool loop
+    /// (the Assistant only shows what it says and does).
+    pub fn is_agent(self) -> bool {
+        matches!(self, Self::PiAgent)
     }
 
     /// The name kept in the preferences.
@@ -215,6 +225,7 @@ impl Provider {
             Self::GeminiCli => "gemini-cli",
             Self::AntigravityCli => "antigravity-cli",
             Self::Local => "local",
+            Self::PiAgent => "pi-acp",
         }
     }
     pub fn from_id(id: &str) -> Option<Self> {
@@ -230,6 +241,7 @@ impl Provider {
             Self::GeminiCli => "Gemini (Gemini CLI)",
             Self::AntigravityCli => "Antigravity (Google CLI)",
             Self::Local => "Local model (Ollama, LM Studio…)",
+            Self::PiAgent => "Pi (agent, ACP)",
         }
     }
     /// The short name the Assistant's header shows.
@@ -243,6 +255,7 @@ impl Provider {
             Self::GeminiCli => "Gemini CLI",
             Self::AntigravityCli => "Antigravity",
             Self::Local => "Local model",
+            Self::PiAgent => "Pi",
         }
     }
     /// Models the Assistant's model menu offers, besides the provider's default and whatever
@@ -273,13 +286,18 @@ impl Provider {
             Self::GeminiCli => "Gemini CLI default",
             Self::AntigravityCli => "Antigravity default",
             Self::Local => "the model name, as `ollama list` shows it",
+            Self::PiAgent => "the agent's own model",
         }
     }
     pub fn default_base_url(self) -> &'static str {
         match self {
             Self::Anthropic => "https://api.anthropic.com/v1",
             Self::OpenAi => "https://api.openai.com/v1",
-            Self::CodexCli | Self::ClaudeCli | Self::GeminiCli | Self::AntigravityCli => "",
+            Self::CodexCli
+            | Self::ClaudeCli
+            | Self::GeminiCli
+            | Self::AntigravityCli
+            | Self::PiAgent => "",
             Self::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
             Self::Local => "http://localhost:11434/v1",
         }
@@ -291,6 +309,7 @@ impl Provider {
             Self::OpenAi => Some("OPENAI_API_KEY"),
             Self::Gemini => Some("GEMINI_API_KEY"),
             Self::Local
+            | Self::PiAgent
             | Self::CodexCli
             | Self::ClaudeCli
             | Self::GeminiCli
@@ -298,7 +317,7 @@ impl Provider {
         }
     }
     pub fn needs_key(self) -> bool {
-        !matches!(self, Self::Local) && !self.is_cli()
+        !matches!(self, Self::Local | Self::PiAgent) && !self.is_cli()
     }
     /// Whether screenshots go to the model. Many local models read no pictures.
     fn sees_images(self) -> bool {
@@ -334,6 +353,10 @@ impl Settings {
     }
     /// What is missing before a message can be sent, if anything.
     pub fn missing(&self) -> Option<String> {
+        if self.provider.is_agent() {
+            return crate::acp_process::missing_programs()
+                .map(|what| format!("Pi (agent) is not available here: {what}"));
+        }
         if !self.provider.is_cli() && self.model().is_empty() {
             return Some("Choose a model in the Assistant's settings, under Connection".into());
         }

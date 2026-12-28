@@ -135,12 +135,22 @@ fn headless_mcp_tools_draft_drape_check_edit_undo_picture_save_and_export() {
         "place_graphic",
         "attach_prop_3d",
     ] {
-        assert!(!names.contains(&tool), "{tool} needs the window: not offered headless");
+        assert!(
+            !names.contains(&tool),
+            "{tool} needs the window: not offered headless"
+        );
     }
     let refused = call(&mut session, 30, "render", json!({"name": "look"}));
     assert!(refused.is_error);
-    assert!(refused.joined_text().contains("not available in a headless session"));
-    assert!(refused.joined_text().contains("screenshot"), "and says what to use instead");
+    assert!(
+        refused
+            .joined_text()
+            .contains("not available in a headless session")
+    );
+    assert!(
+        refused.joined_text().contains("screenshot"),
+        "and says what to use instead"
+    );
 
     let summary = json_of(&call(&mut session, 3, "scene_summary", json!({})));
     assert_eq!(summary["headless"], json!(true));
@@ -990,5 +1000,124 @@ fn assistant_cases_read_with_and_without_attachments() {
             .unwrap()
             .get("attachments")
             .is_none()
+    );
+}
+
+#[test]
+fn cli_refuses_chat_with_headless() {
+    let out = Command::new(env!("CARGO_BIN_EXE_fashioncraft-cli"))
+        .args(["mcp", "--chat", "--headless"])
+        .output()
+        .expect("the CLI starts");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("--chat goes to the open window"),
+        "{stderr}"
+    );
+}
+
+/// A tiny loopback window for `fashioncraft-cli mcp --chat`: answers any call with `<tool> ok`
+/// when the token matches.
+fn chat_window(token: &str) -> (u16, ()) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let token = token.to_owned();
+    // Answer until the test process ends: the CLI makes one call per `tools/call`.
+    let stop = Arc::new(AtomicBool::new(false));
+    let handle = std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let mut line = String::new();
+                    let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
+                    let Ok(request) =
+                        serde_json::from_str::<fashioncraft::agent::LinkRequest>(&line)
+                    else {
+                        continue;
+                    };
+                    let result = if fashioncraft::agent::same_token(&request.token, &token) {
+                        ToolResult::text(format!("{} ok", request.name))
+                    } else {
+                        ToolResult::error("Wrong token: restart the MCP server or FashionCraft")
+                    };
+                    let answer = serde_json::to_string(&fashioncraft::agent::LinkResponse {
+                        id: request.id,
+                        result,
+                    })
+                    .unwrap();
+                    let mut writer = stream;
+                    let _ = writer.write_all(answer.as_bytes());
+                    let _ = writer.write_all(b"\n");
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5))
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    // The handle is detached on purpose: one test process, one short-lived listener.
+    drop(handle);
+    (port, ())
+}
+
+#[test]
+fn cli_chat_reads_the_chat_connection_file_of_the_session_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = dir.path().join("session");
+    std::fs::create_dir_all(&session).unwrap();
+    let token = fashioncraft::agent::new_token();
+    let connection = fashioncraft::agent::Connection {
+        port: 0,
+        token: token.clone(),
+        pid: 7,
+        version: "0.1.0".into(),
+    };
+    // Without the chat's file: the CLI answers the call with the Assistant's own message.
+    let run = |input: &str| -> Vec<Value> {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fashioncraft-cli"))
+            .args(["mcp", "--chat"])
+            .env("FASHIONCRAFT_DATA_DIR", dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the CLI starts");
+        {
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(input.as_bytes()).unwrap();
+        }
+        let stdout = child.stdout.take().unwrap();
+        let answers: Vec<Value> = std::io::BufReader::new(stdout)
+            .lines()
+            .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+            .collect();
+        assert!(child.wait().unwrap().success());
+        answers
+    };
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                         "params": {"name": "scene_summary", "arguments": {}}});
+    let without = run(&format!("{request}\n"));
+    let text = without[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Assistant has no agent connected"), "{text}");
+
+    // With the chat's file: the CLI reaches the window's chat endpoint.
+    let (port, ()) = chat_window(&token);
+    let connection = fashioncraft::agent::Connection { port, ..connection };
+    connection
+        .write_to(&session, fashioncraft::agent::CHAT_CONNECTION_FILE)
+        .unwrap();
+    let with = run(&format!("{request}\n"));
+    assert_eq!(with[0]["result"]["isError"], json!(false), "{with:?}");
+    assert_eq!(
+        with[0]["result"]["content"][0]["text"],
+        json!("scene_summary ok")
     );
 }

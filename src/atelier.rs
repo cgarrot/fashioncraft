@@ -2246,6 +2246,7 @@ impl eframe::App for Atelier {
     /// A clean quit takes the agents' connection file away at once.
     fn on_exit(&mut self) {
         self.agent.stop();
+        self.assistant_shutdown();
     }
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
         if let Some(demo) = &mut self.demo {
