@@ -124,7 +124,11 @@ screenshots, the details in words (pieces and fabrics by name, colours by name, 
 outline); a plan the model shows (the `plan` tool, which it calls again as steps finish; after 8 steps without that, it is reminded) and the check after
 simulating (`check_garment`) show as cards. **Back to before this message**, under each of your
 messages, puts the project back as it was when you sent it (Undo brings the work back) and tells
-the model so with your next message. With pieces selected, the message box shows **This piece:
+the model so with your next message. **Context** beside the message box adds what is selected
+— a seam, a segment or internal line, a point, or the pieces when nothing finer is selected — to
+the next message as numbered chips (× takes one off); the model is told each one by name, place
+and seam, so "make 2 longer" names it without a lookup, and the chips stay under your message.
+With pieces selected, the message box shows **This piece:
 …**: the message is about them, and × takes them off until the selection changes. While it works,
 the step in progress shows its time (a simulation, how far it got of its seconds), and what you
 write then waits above the box and goes when the turn ends (× takes it back to change it).

@@ -1,5 +1,25 @@
 # Repository handoff
 
+## The message's context as numbered chips (`feature/assistant-context-picks` from `fcc3a45`) — 28 December 2026
+
+- **What changed:** **Context** beside the Assistant's message box, for every connection: what
+  is selected — a seam, a segment or internal line, a point, or the pieces when nothing finer is
+  selected — becomes numbered chips of the next message (`ContextPick`, × takes one off, at
+  most 12). The model is told each one in the message's note, numbered as the chat shows it
+  (`context_note`: a piece by name; an outline point with its place on the 2D board; a segment
+  with its end points, length, facing and seams, or an internal line with its length and seams;
+  a seam with its two sides and lengths — from the same `agent_ops::piece_detail` and
+  `describe_seams` the tools use), so "make 2 longer" needs no lookup. With chips, the "This
+  piece" note is not added (the pieces are implied). The chips stay under the message
+  (`Entry::Context`), go in the conversation's log (`context`) and its copied text.
+- **Measured:** one unit test (`the_selection_becomes_picks_and_the_picks_a_note_for_the_model`):
+  the pieces alone; a point implies its piece; seam, segment and point in that order, twelve at
+  most; the note's three lines on a drafted t-shirt. Not exercised in a window (the
+  development hook cannot select on the board).
+- **Known limits:** the chips name a segment by its number and an internal line by its id, as
+  the tools do; a piece renamed after the pick keeps the name it had. Hovering a chip does not
+  highlight its target.
+
 ## The Pi adapter ships with every package (`feature/pi-agent-packaging` from `338dbd9`) — 28 December 2026
 
 - **What changed:** the four packages put `agent-pi/` (`acp/`, `bin/`, `package.json`, `README.md`;
