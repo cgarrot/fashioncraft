@@ -145,3 +145,39 @@ fn the_interface_font_is_installed_inside_the_assets_folder() {
     let end = fonts_tag.find("</Directory>").expect("fonts folder closes");
     assert!(fonts_tag[..end].contains("NotoSansSC-Regular.otf"));
 }
+
+#[test]
+fn the_pi_adapter_is_installed_inside_its_own_folder_beside_the_program() {
+    // The app looks for agent-pi next to its executable (acp_process::programs): the installer
+    // must put it inside the install folder, under a folder of its own that goes away with it.
+    let tags = directory_tags(WXS);
+    let find = |id| {
+        tags.iter()
+            .find(|t| t.id == Some(id))
+            .unwrap_or_else(|| panic!("no <Directory Id=\"{id}\">"))
+            .at
+    };
+    let (install, adapter, assets) = (
+        find("INSTALLFOLDER"),
+        find("AgentPiFolder"),
+        find("AssetsFolder"),
+    );
+    assert!(
+        install < adapter && adapter < assets,
+        "the adapter's folder is inside the install folder"
+    );
+    let inside = &WXS[adapter..assets];
+    for file in [
+        "agent-pi\\acp\\*",
+        "agent-pi\\bin\\*",
+        "package.json",
+        "README.md",
+    ] {
+        assert!(inside.contains(file), "the adapter ships {file}");
+    }
+    assert!(
+        inside.contains("RemoveAgentPiFolder"),
+        "its folder is removed with it"
+    );
+    assert!(!inside.contains("test"), "its tests are not shipped");
+}

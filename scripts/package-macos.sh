@@ -49,6 +49,13 @@ else
     cp target/release/fashioncraft-cli "$app/Contents/MacOS/fashioncraft-cli"
 fi
 
+# agent-pi beside them: FashionCraft's Pi adapter for the Assistant (Pi as an agent), which the
+# app looks for next to its executable (acp_process::programs). Its tests are not shipped; node
+# and pi stay the person's to install.
+rm -rf "$app/Contents/MacOS/agent-pi"
+mkdir -p "$app/Contents/MacOS/agent-pi"
+cp -R agent-pi/acp agent-pi/bin agent-pi/package.json agent-pi/README.md "$app/Contents/MacOS/agent-pi/"
+
 # The mannequin and the files that sit beside it, with their licence.
 mkdir -p "$app/Contents/Resources/assets/makehuman"
 for file in mannequin.obj arrangement.json measurements.json LICENSE.ASSETS.md provenance.json; do

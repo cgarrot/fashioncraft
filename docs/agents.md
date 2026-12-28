@@ -83,7 +83,9 @@ asks for low, as with the other CLIs.
 your own Pi through FashionCraft's adapter (`agent-pi/`), and Pi works on the project with
 FashionCraft's tools, as the other connections do, but keeps the conversation itself. It needs
 Node 22 or newer and Pi (`npm install -g @earendil-works/pi-coding-agent`) with a model you are
-signed in to; the settings page says what it found. Pi runs with its own folder under
+signed in to; the settings page says what it found. FashionCraft's adapter ships with the app
+(`agent-pi/` beside the program in every package; a development run uses the repository's, or
+`FASHIONCRAFT_ACP_ADAPTER` names one). Pi runs with its own folder under
 FashionCraft's session folder: at the first message, FashionCraft copies your Pi's logins and
 default model into it, never its packages or extensions, and Pi runs there with FashionCraft's
 tools alone, so nothing of your Pi changes. The header's menus pick the model and the reasoning
