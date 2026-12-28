@@ -522,9 +522,9 @@ impl Atelier {
                 let why = "Pi did not confirm the stop in time: the agent was ended.".to_owned();
                 events.extend(acp.session.abandon(&why));
                 after = After::Ended(why);
-            } else if !acp.list_only
-                && acp.session.state() == State::Starting
+            } else if acp.session.state() == State::Starting
                 && acp.started.elapsed() >= START_GRACE
+                && (!acp.list_only || acp.session.agent().is_empty())
             {
                 let why = "Pi did not answer in time: the agent did not start. Is Pi signed in to a model? \
                            Send the message again to try once more."
@@ -573,7 +573,7 @@ impl Atelier {
             .assistant
             .acp
             .as_ref()
-            .is_some_and(|acp| !acp.show_replay && !acp.replay_done);
+            .is_some_and(|acp| !acp.show_replay && !acp.replay_done && !acp.list_only);
         let mut replay_done_now = false;
         for event in events {
             if mute_replay
