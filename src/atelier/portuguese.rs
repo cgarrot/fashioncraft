@@ -5442,6 +5442,14 @@ pub(super) fn portuguese(text: &str) -> Option<&'static str> {
         "Attach a picture of the 3D view to the next message" => {
             "Anexar uma imagem da vista 3D à próxima mensagem"
         }
+        "Context" => "Contexto",
+        "segment" => "segmento",
+        "Add what is selected to this message's context: a piece, a point, a segment or a seam" => {
+            "Adicione o que está selecionado ao contexto desta mensagem: uma peça, um ponto, um segmento ou uma costura"
+        }
+        "Select a piece, a point, a segment or a seam first, then Context." => {
+            "Selecione antes uma peça, um ponto, um segmento ou uma costura, depois Contexto."
+        }
         "(mirror)" => "(espelho)",
         "(copy)" => "(cópia)",
         "Copy of {}" => "Cópia de {}",

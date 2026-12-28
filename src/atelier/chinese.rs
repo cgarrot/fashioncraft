@@ -3542,6 +3542,14 @@ pub(super) fn chinese(text: &str) -> Option<&'static str> {
         "Pi's folder" => "Pi 的文件夹",
         "its own model" => "它自己的模型",
         "Attach a picture of the 3D view to the next message" => "将 3D 视图的图片附加到下一条消息",
+        "Context" => "上下文",
+        "segment" => "线段",
+        "Add what is selected to this message's context: a piece, a point, a segment or a seam" => {
+            "将所选内容加入此消息的上下文：裁片、点、线段或缝"
+        }
+        "Select a piece, a point, a segment or a seam first, then Context." => {
+            "请先选择裁片、点、线段或缝，再点击「上下文」。"
+        }
         "VIEWPORT DISPLAY" => "视口显示",
         "Anti-aliasing" => "抗锯齿",
         "Off" => "关",
