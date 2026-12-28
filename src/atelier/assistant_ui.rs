@@ -244,11 +244,12 @@ enum ContextPick {
 /// The most a message carries.
 const MAX_CONTEXT: usize = 12;
 
-/// What the selection holds, as picks: a seam, then a segment or internal line, then a point;
-/// the pieces only when nothing finer is selected. At most [`MAX_CONTEXT`].
+/// What the selection holds, as picks: a seam, then a segment or internal line (its piece and
+/// the edge's name, as the board names it: "shoulder-right"), then a point; the pieces only
+/// when nothing finer is selected. At most [`MAX_CONTEXT`].
 fn context_picks(
     pieces: &[String],
-    segment: Option<&str>,
+    segment: Option<(&str, &str)>,
     point: Option<&(String, usize)>,
     seam: Option<&str>,
 ) -> Vec<ContextPick> {
@@ -258,7 +259,7 @@ fn context_picks(
             seam: seam.to_owned(),
         });
     }
-    if let Some((piece, edge)) = segment.and_then(|s| s.split_once('.')) {
+    if let Some((piece, edge)) = segment {
         picks.push(ContextPick::Segment {
             piece: piece.to_owned(),
             segment: edge.to_owned(),
@@ -336,11 +337,17 @@ fn context_note(
                 ContextPick::Segment { piece, segment } => {
                     match piece_detail(template, piece) {
                         Ok(detail) => {
-                            // An outline segment by its number, or an internal line by its id.
-                            let outline = segment
-                                .parse::<usize>()
-                                .ok()
-                                .and_then(|i| detail["segments"].as_array().and_then(|a| a.get(i)));
+                            // An outline segment by the name the board gives it (or by its
+                            // number), or an internal line by its id.
+                            let segments = detail["segments"].as_array();
+                            let outline = segments
+                                .and_then(|a| a.iter().find(|e| e["id"] == *segment))
+                                .or_else(|| {
+                                    segment
+                                        .parse::<usize>()
+                                        .ok()
+                                        .and_then(|i| segments.and_then(|a| a.get(i)))
+                                });
                             let line = detail["internal_lines"]
                                 .as_array()
                                 .and_then(|a| a.iter().find(|l| l["id"] == *segment));
@@ -1517,7 +1524,9 @@ impl Atelier {
         let a = &self.authoring;
         let picks = context_picks(
             &self.selected_panels(),
-            a.edge.as_ref().map(|e| e.edge.as_deref().unwrap_or("")),
+            a.edge
+                .as_ref()
+                .and_then(|e| e.edge.as_deref().map(|edge| (e.panel.as_str(), edge))),
             a.anchor.as_ref(),
             a.selection.seam.as_deref(),
         );
@@ -1607,6 +1616,7 @@ impl Atelier {
         self.assistant.pending_note = None;
         self.assistant.queued = None;
         self.assistant.log = None;
+        self.assistant.context.clear();
         self.acp_new_conversation();
     }
 
@@ -1980,9 +1990,12 @@ impl Atelier {
             .map(|pick| context_label(self.prefs.language, pick))
             .collect();
         if !context.is_empty() {
-            self.assistant
-                .entries
-                .push(Entry::Context(context_labels.clone()));
+            let numbered: Vec<String> = context_labels
+                .iter()
+                .enumerate()
+                .map(|(k, label)| format!("{} · {label}", k + 1))
+                .collect();
+            self.assistant.entries.push(Entry::Context(numbered));
         } else if !about.is_empty() {
             self.assistant.entries.push(Entry::About(
                 about.iter().map(|(_, name)| name.clone()).collect(),
@@ -3575,9 +3588,10 @@ impl Atelier {
                             // What is selected goes into the message's context: a piece, a
                             // point, a segment or a seam, numbered for the model.
                             let context = ui
-                                .add(|ui: &mut egui::Ui| {
+                                .add_enabled_ui(!busy, |ui| {
                                     ghost_button(ui, super::icons::Icon::Points, tr("Context"))
                                 })
+                                .inner
                                 .on_hover_text(tr(
                                     "Add what is selected to this message's context: a piece, a \
                                      point, a segment or a seam",
@@ -4179,7 +4193,7 @@ impl Atelier {
                                 .weak(),
                         );
                         for name in names {
-                            ui.label(egui::RichText::new(format!("◈ {name}")).small());
+                            ui.label(egui::RichText::new(format!("• {name}")).small());
                         }
                     });
                 });
@@ -5239,7 +5253,7 @@ mod tests {
                 },
                 ContextPick::Piece {
                     piece: "back".into()
-                }
+                },
             ]
         );
         // A point: its piece is implied, the other pieces are not added.
@@ -5251,25 +5265,38 @@ mod tests {
                 point: 7
             }]
         );
-        // A seam, a segment and a point together, in that order; never more than twelve.
+        // A seam, a segment (its piece and the edge's name, as the board gives it) and a point
+        // together, in that order; never more than twelve.
         let many: Vec<String> = (0..20).map(|i| format!("p{i}")).collect();
         let picks = context_picks(
             &many,
-            Some("front.3"),
+            Some(("front", "shoulder-right")),
             Some(&("front".into(), 2)),
             Some("s1"),
         );
-        assert_eq!(picks.len(), 3);
-        assert!(matches!(picks[0], ContextPick::Seam { .. }));
-        assert!(matches!(picks[1], ContextPick::Segment { .. }));
-        assert!(matches!(picks[2], ContextPick::Point { .. }));
+        assert_eq!(
+            picks,
+            vec![
+                ContextPick::Seam { seam: "s1".into() },
+                ContextPick::Segment {
+                    piece: "front".into(),
+                    segment: "shoulder-right".into(),
+                },
+                ContextPick::Point {
+                    piece: "front".into(),
+                    point: 2,
+                },
+            ]
+        );
         assert_eq!(context_picks(&many, None, None, None).len(), MAX_CONTEXT);
-        // A garment to describe: a drafted t-shirt.
+        // A garment to describe: a drafted t-shirt, with the names its edges really have.
         let template = fashioncraft::garment::presets::tshirt(
             &fashioncraft::garment::presets::TshirtMeasurements::default(),
             1,
         )
         .unwrap();
+        let front = fashioncraft::agent_ops::piece_detail(&template, "front").unwrap();
+        let edge = front["segments"][0]["id"].as_str().unwrap().to_owned();
         let picks = vec![
             ContextPick::Piece {
                 piece: "front".into(),
@@ -5280,7 +5307,7 @@ mod tests {
             },
             ContextPick::Segment {
                 piece: "front".into(),
-                segment: "0".into(),
+                segment: edge.clone(),
             },
         ];
         let note = context_note(&template, &picks);
@@ -5288,15 +5315,41 @@ mod tests {
             note.starts_with("the person put these in the message's context"),
             "{note}"
         );
-        assert!(note.contains("1. piece \"front\""), "{note}");
+        assert!(note.contains(r#"1. piece "front""#), "{note}");
         assert!(
-            note.contains("2. piece \"front\", outline point 1 at ("),
+            note.contains(r#"2. piece "front", outline point 1 at ("#),
             "{note}"
         );
         assert!(
-            note.contains("3. piece \"front\", outline segment 0 (from point 0 to point 1)"),
+            note.contains(&format!(
+                r#"3. piece "front", outline segment {edge} (from point 0 to point 1), "#
+            )),
             "{note}"
         );
+        assert!(note.contains(" cm, facing "), "{note}");
+        // A seam by its id.
+        let seam = template.seams[0].id.clone();
+        let note = context_note(&template, &[ContextPick::Seam { seam: seam.clone() }]);
+        assert!(note.contains(&format!(r#"1. seam "{seam}" ("#)), "{note}");
+        // A piece that is not there: the short form, no panic.
+        let note = context_note(
+            &template,
+            &[
+                ContextPick::Point {
+                    piece: "nope".into(),
+                    point: 3,
+                },
+                ContextPick::Segment {
+                    piece: "nope".into(),
+                    segment: "x".into(),
+                },
+            ],
+        );
+        assert!(
+            note.contains(r#"1. piece "nope", outline point 3"#),
+            "{note}"
+        );
+        assert!(note.contains(r#"2. piece "nope", segment "x""#), "{note}");
     }
 
     #[test]
