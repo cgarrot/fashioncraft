@@ -3549,6 +3549,9 @@ pub(super) fn chinese(text: &str) -> Option<&'static str> {
         }
         "Segments" => "线段",
         "Internal lines" => "内部线",
+        "Past conversations" => "过往对话",
+        "No conversation of this project yet" => "此项目还没有对话",
+        "A conversation" => "一段对话",
         "VIEWPORT DISPLAY" => "视口显示",
         "Anti-aliasing" => "抗锯齿",
         "Off" => "关",

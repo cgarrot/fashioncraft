@@ -6,6 +6,7 @@
 //! the board and `VbdSettings::validate` actually accept.
 use eframe::egui;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Name of the preferences file inside the session output directory.
@@ -175,6 +176,9 @@ pub(super) struct AiPrefs {
     pub(super) picture_after_simulating: bool,
     /// With an API key, stop a conversation once it has cost this many US dollars (0: no cap).
     pub(super) spend_cap_usd: f64,
+    /// The Assistant's agent conversations, by project (its file; "" before it is saved): the
+    /// session id at the agent. A project reopens on its conversation (Pi as an agent).
+    pub(super) agent_sessions: BTreeMap<String, String>,
 }
 
 impl Default for AiPrefs {
@@ -192,6 +196,7 @@ impl Default for AiPrefs {
             permissions: Permissions::default(),
             picture_after_simulating: false,
             spend_cap_usd: 0.,
+            agent_sessions: BTreeMap::new(),
         }
     }
 }

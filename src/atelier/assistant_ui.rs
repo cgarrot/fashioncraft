@@ -76,6 +76,9 @@ pub(super) struct AssistantUi {
     /// The selection whose "This piece" chip the person took off the message: it comes back
     /// when the selection changes.
     piece_dismissed: Vec<String>,
+    /// Whether the panel tried to start the agent on its own (to resume the project's
+    /// conversation) for this conversation: not retried each frame after a failure.
+    acp_autostart_tried: bool,
     /// What the next message carries as context (Context button): the selection as picks.
     context: Vec<ContextPick>,
     /// The context picker is open (Context with nothing selected, or `@` in the box).
@@ -174,6 +177,7 @@ impl Default for AssistantUi {
             restore_points: Default::default(),
             pending_note: None,
             piece_dismissed: Vec::new(),
+            acp_autostart_tried: false,
             context: Vec::new(),
             context_picker: false,
             context_picker_at: 0.,
@@ -1848,8 +1852,39 @@ impl Atelier {
         }
     }
 
+    /// What a conversation opens with, told to the model at its start: the person's own
+    /// instructions, the notes kept with the project, and how they like pictures.
+    fn assistant_opening_notes(&self, first: bool) -> Vec<String> {
+        let mut opening = Vec::new();
+        let own = self.prefs.ai.instructions.trim();
+        if first && !own.is_empty() {
+            opening.push(format!(
+                "the person's own instructions, for every conversation: \"{own}\""
+            ));
+        }
+        let notes = &self.project.assistant_notes;
+        if first && !notes.is_empty() {
+            let numbered: Vec<String> = notes
+                .iter()
+                .enumerate()
+                .map(|(k, n)| format!("{}. {n}", k + 1))
+                .collect();
+            opening.push(format!(
+                "notes kept with this project (project_notes changes them): {}",
+                numbered.join(" ")
+            ));
+        }
+        if first && self.prefs.ai.picture_after_simulating {
+            opening.push(
+                "the person wants one picture of the garment after each simulation".to_owned(),
+            );
+        }
+        opening
+    }
+
     /// Start a new conversation, forgetting the transcript.
     pub(super) fn assistant_new_conversation(&mut self) {
+        self.assistant.acp_autostart_tried = false;
         let provider = self.assistant_provider();
         *self
             .assistant
@@ -2202,34 +2237,13 @@ impl Atelier {
             settings.model = if large_task { large } else { small };
         }
         self.assistant.last_model = settings.model().to_owned();
-        // At a conversation's start: the person's own instructions and how they like pictures.
-        let mut opening = Vec::new();
-        let own = self.prefs.ai.instructions.trim();
-        if first && !own.is_empty() {
-            opening.push(format!(
-                "the person's own instructions, for every conversation: \"{own}\""
-            ));
-        }
-        let notes = &self.project.assistant_notes;
-        if first && !notes.is_empty() {
-            let numbered: Vec<String> = notes
-                .iter()
-                .enumerate()
-                .map(|(k, n)| format!("{}. {n}", k + 1))
-                .collect();
-            opening.push(format!(
-                "notes kept with this project (project_notes changes them): {}",
-                numbered.join(" ")
-            ));
-        }
-        if first && self.prefs.ai.picture_after_simulating {
-            opening.push(
-                "the person wants one picture of the garment after each simulation".to_owned(),
-            );
-        }
+        let opening = self.assistant_opening_notes(first);
         // What the model knows of the scene, so a small request needs no scene_summary first.
         let note = self.agent_scene_note(ctx);
         let about = self.assistant_chip_pieces();
+        // Where this message's entries begin: a conversation the agent resumes as it starts
+        // is shown before them.
+        let message_from = self.assistant.entries.len();
         let attached = std::mem::take(&mut self.assistant.pending);
         if !attached.is_empty() {
             self.assistant.entries.push(Entry::Attached(
@@ -2308,7 +2322,7 @@ impl Atelier {
         self.assistant.input.clear();
         if settings.provider.is_agent() {
             // The agent keeps the conversation and runs the tools itself: it is shown, not driven.
-            self.acp_send(ctx, &text, &attached, &opening_for_agent);
+            self.acp_send(ctx, &text, &attached, &opening_for_agent, message_from);
             return;
         }
         let (updates, receiver) = mpsc::channel();
@@ -3191,6 +3205,7 @@ impl Atelier {
                 // An agent's model and reasoning level, as it offers them.
                 self.acp_menus(ui);
             }
+            let mut history_at = None;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
                 if !busy {
@@ -3204,6 +3219,24 @@ impl Atelier {
                     .clicked()
                     {
                         self.assistant_new_conversation();
+                    }
+                    // An agent's conversations of this project: a click on one resumes it.
+                    history_at = Some(ui.cursor().left_bottom() + egui::vec2(0., 4.));
+                    if settings.provider.is_agent()
+                        && self.assistant.acp.is_some()
+                        && super::icons::icon_only(
+                            ui,
+                            super::icons::Icon::Undo,
+                            28.,
+                            self.assistant
+                                .acp
+                                .as_ref()
+                                .is_some_and(|acp| acp.history_open()),
+                            tr("Past conversations"),
+                        )
+                        .clicked()
+                    {
+                        self.acp_history();
                     }
                     if super::icons::icon_only(
                         ui,
@@ -3232,6 +3265,15 @@ impl Atelier {
                 }
                 self.assistant_usage_ring(ui);
             });
+            if self
+                .assistant
+                .acp
+                .as_ref()
+                .is_some_and(|acp| acp.history_open())
+                && let Some(at) = history_at
+            {
+                self.acp_history_popup(ui, at);
+            }
         });
     }
 
@@ -3539,6 +3581,31 @@ impl Atelier {
                     )));
                 }
             }
+        }
+        // A project with a conversation of its own (Pi as an agent): the agent starts as the
+        // panel opens on nothing, and the conversation comes back into it.
+        if self.assistant.open
+            && !self.assistant_busy()
+            && self.assistant.acp.is_none()
+            && self.assistant_provider().is_agent()
+            && !self
+                .assistant
+                .entries
+                .iter()
+                .any(|entry| matches!(entry, Entry::You(_)))
+            && !self.assistant.acp_autostart_tried
+            && !self.assistant_project_key().is_empty()
+            && self
+                .prefs
+                .ai
+                .agent_sessions
+                .contains_key(&self.assistant_project_key())
+        {
+            // Once per conversation: a start that fails says why and is not retried each frame.
+            self.assistant.acp_autostart_tried = true;
+            let opening = self.assistant_opening_notes(true);
+            let at = self.assistant.entries.len();
+            self.acp_start(ctx, &opening, at);
         }
         self.assistant_updates(ctx);
         // Read every frame, so a ⌘V made elsewhere is not taken for one in the chat later.

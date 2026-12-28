@@ -43,6 +43,7 @@ fn a_whole_message_from_the_adapter_shows_as_the_panel_expects() {
             &[json!({"name": "fashioncraft", "command": "fashioncraft-cli", "args": ["mcp", "--chat"]})],
             Some("FashionCraft's note"),
             None,
+            None,
         )
         .unwrap();
     assert_eq!(open["method"], "session/new");
@@ -96,6 +97,7 @@ fn a_whole_message_from_the_adapter_shows_as_the_panel_expects() {
             Event::TurnEnded { .. } => "turn-ended",
             Event::User(_) => "user",
             Event::ConfigOptions(_) => "config",
+            Event::History(_) => "history",
             Event::ModelChanged(_) => "model",
             Event::AuthStatus(_) => "auth",
             Event::Peer { .. } => "peer",
@@ -188,7 +190,7 @@ fn a_stopped_message_through_the_public_api() {
     let mut session = Session::new();
     session.initialize("fashioncraft", "0.2.9");
     session.handle(frames[0].clone());
-    session.open("/work", &[], None, None).unwrap();
+    session.open("/work", &[], None, None, None).unwrap();
     session.handle(frames[2].clone());
     session.begin_turn("Draft.", &[]).unwrap();
     // Text, then a tool call that is still running when the person stops the agent.
@@ -219,7 +221,7 @@ fn streaming_through_the_public_api_flushes_by_time() {
         id: 1,
         result: Ok(json!({"agentInfo": {"title": "Pi (fashioncraft)"}})),
     });
-    session.open("/work", &[], None, None).unwrap();
+    session.open("/work", &[], None, None, None).unwrap();
     session.handle(Incoming::Reply {
         id: 2,
         result: Ok(json!({"sessionId": "s"})),
@@ -308,6 +310,10 @@ fn a_recorded_session_with_the_real_adapter_replays_as_the_app_drives_it() {
                         params["mcpServers"].as_array().unwrap(),
                         params["systemPrompt"]["content"][0]["text"].as_str(),
                         None,
+                        params["params"]
+                            .get("_meta")
+                            .and_then(|m| m.get("project"))
+                            .and_then(|p| p.as_str()),
                     )
                     .unwrap(),
                 ("session/prompt", Some(true)) => session
@@ -370,6 +376,7 @@ fn a_recorded_session_with_the_real_adapter_replays_as_the_app_drives_it() {
                     Event::Failed(_) => "failed",
                     Event::Notice(_) => "notice",
                     Event::ConfigOptions(_) => "config",
+                    Event::History(_) => "history",
                     _ => "other",
                 };
                 name

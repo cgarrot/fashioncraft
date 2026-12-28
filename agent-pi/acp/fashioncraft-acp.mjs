@@ -155,7 +155,13 @@ function remember(id, s, title) {
       const key = Object.keys(index).find((k) => index[k]?.file && appOf(index[k]) === APP && sessionFile(index[k].file) === file) || id;
       const previous = index[key] || {};
       if (previous.file && appOf(previous) !== APP) throw new Error("session belongs to another app");
-      index[key] = { ...previous, pi, file, cwd: s.cwd, app: APP, last: new Date().toISOString(), ...(title && !previous.title ? { title } : {}) };
+      index[key] = {
+        ...previous, pi, file, cwd: s.cwd, app: APP, last: new Date().toISOString(),
+        // The project the conversation belongs to, as the app names it (its file): what `history`
+        // filters by, so a project reopens on its own conversations.
+        ...(s.project || previous.project ? { project: s.project || previous.project } : {}),
+        ...(title && !previous.title ? { title } : {}),
+      };
       const temp = `${INDEX}.${process.pid}.tmp`;
       fs.writeFileSync(temp, JSON.stringify(index, null, 1), { mode: 0o600 });
       fs.renameSync(temp, INDEX);
@@ -175,12 +181,15 @@ function titleOf(prompt) {
 /** Past conversations of this app, newest first: what the panel lists to resume one. */
 function history(params = {}) {
   const cwd = typeof params.cwd === "string" ? params.cwd : "";
+  const project = typeof params.project === "string" ? params.project : "";
   const index = indexRead();
   const rows = new Map();
   for (const [sessionId, e] of Object.entries(index)) {
     if (!e?.file || appOf(e) !== APP || (cwd && e.cwd !== cwd)) continue;
+    // With a project: only its conversations (an entry without one belongs to none).
+    if (project && e.project !== project) continue;
     const file = sessionFile(e.file);
-    if (file && !rows.has(file)) rows.set(file, { sessionId, title: e.title || "", file, cwd: e.cwd || "", last: e.last || "", pi: e.pi || null });
+    if (file && !rows.has(file)) rows.set(file, { sessionId, title: e.title || "", file, cwd: e.cwd || "", last: e.last || "", pi: e.pi || null, project: e.project || "" });
   }
   return [...rows.values()].sort((a, b) => String(b.last).localeCompare(String(a.last)))
     .slice(0, Math.max(0, Math.min(Number(params.limit) || 50, 500)));
@@ -416,9 +425,10 @@ function resultOf(blocks, isError) {
 
 // --------------------------------------------------------------------------- one Pi session
 class PiSession {
-  constructor(sessionId, { cwd, servers, systemNote, model, thinking }) {
+  constructor(sessionId, { cwd, servers, systemNote, model, thinking, project = "" }) {
     this.id = sessionId;
     this.cwd = cwd;
+    this.project = project;
     this.listeners = [];
     this.calls = new Map(); // Pi supplies arguments at tool_execution_start, not necessarily at the end
     this.outcome = turnOutcome();
@@ -676,7 +686,9 @@ function createSession(sessionId, params) {
   const systemNote = systemPromptOf(params);
   const model = preference("model", DEFAULT_MODEL) || "";
   const thinking = preference("thinking", DEFAULT_THINKING) || "";
-  return new PiSession(sessionId, { cwd, servers, systemNote, model, thinking });
+  // The project the conversation belongs to, told by the app in `_meta.project` (its file).
+  const project = typeof params._meta?.project === "string" ? params._meta.project.slice(0, 1024) : "";
+  return new PiSession(sessionId, { cwd, servers, systemNote, model, thinking, project });
 }
 
 function promptToPi(prompt) {

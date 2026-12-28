@@ -1,5 +1,46 @@
 # Repository handoff
 
+## A project resumes its conversation, and past conversations are listed (`feature/pi-agent-resume`) — 28 December 2026
+
+- **What changed:** the adapter (`agent-pi/acp/fashioncraft-acp.mjs`) keeps the project a
+  conversation belongs to (its file, sent by the app as `_meta.project` on `session/new` and
+  `session/load`) in its index (`acp-sessions.json`), and serves `history {project}` (an
+  extension of ACP, as `--chat` is): the project's conversations, the last first. In the library
+  (`src/acp.rs`), `Session::open` takes the project, `Session::history` asks the list (the agent
+  known, no session needed), and both answers come as `Event::History`; a user message in a
+  replay now closes the stretch of text before it (the next answer opened one of its own: in a
+  replayed conversation, every answer after the first used to grow the first one). In the panel
+  (`src/atelier/assistant_acp.rs`, `assistant_ui.rs`, `settings.rs`), `AiPrefs.agent_sessions`
+  maps a project file to its conversation's session id (200 at most); `acp_start` resumes it
+  when the panel shows no conversation (the message being sent aside), and the agent also starts
+  on its own when the panel opens on nothing (once per conversation: `acp_autostart_tried`); the
+  replay is kept apart until the session is Ready (`replayed`, `replay_done`) and put before
+  the message being sent (`place_replay`: the entries from the message on, and their restore
+  points and turn times, move after it); the replayed messages go to the conversation's log as
+  the sent ones. **Past conversations** (`Icon::Undo`, an `egui::Area` closed by Esc or a click
+  elsewhere) lists the project's conversations; a click starts the agent on that session in
+  place of the panel's conversation, and the project reopens on it. A project without a file
+  never resumes, records nor lists a conversation (`Session::history(Some(""))` is refused: the
+  adapter would answer with every project's). Three strings (es, zh, pt).
+- **Measured:** the library's 32 `acp` tests and the 4 of `tests/acp.rs` (the recorded adapter
+  session drives `open` with its `_meta.project`); the panel's 70 unit tests, one more
+  (`a_resumed_conversation_comes_before_the_message_being_sent`); the adapter's 19 Node tests
+  (1 opt-in skipped); the strict i18n check. Live, in release, with a saved project opened as
+  the window's argument: a first message recorded under the project's path in
+  `preferences.json`; the second run asked `session/load` ("replayed 2 updates") and repeated
+  the first message verbatim; the same data folder with an unsaved project asked `session/new`
+  and recorded nothing. Seven earlier runs on an unsaved project (before the rule) showed the
+  conversation growing across runs (six messages replayed, the agent counting "6"), and were
+  what exposed the two ordering faults fixed here (the message sent before the agent started
+  counted as a conversation; the session is Ready before its last replay is shown, so the
+  replay was decided per event, not per state).
+- **Known limits:** **Past conversations** and the resume on opening the panel were not
+  exercised live (the development hook sends a message on the first frame; the panel opens
+  closed). The list shows the first message as the title (truncated) and the date; no search,
+  no delete. The replay shows no reasoning. Resuming replaces the panel's conversation without
+  asking (New chat does the same). The development hook (debug builds) sends before the panel
+  opens, so in a debug build the resume comes with the first message only.
+
 ## The context picker, `@` in the box, and a segment's chip lighting it up (`feature/assistant-context-picker`) — 28 December 2026
 
 - **What changed:** Context with nothing selected opens a picker instead of a notice, and `@`
