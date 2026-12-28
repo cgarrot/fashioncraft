@@ -3555,6 +3555,7 @@ pub(super) fn chinese(text: &str) -> Option<&'static str> {
         "The project's conversation could not be resumed: this message starts a new one." => {
             "无法恢复此项目的对话：此消息将开始新的对话。"
         }
+        "Copied" => "已复制",
         "VIEWPORT DISPLAY" => "视口显示",
         "Anti-aliasing" => "抗锯齿",
         "Off" => "关",

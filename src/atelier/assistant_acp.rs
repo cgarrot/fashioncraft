@@ -1102,9 +1102,9 @@ impl Atelier {
         }
     }
 
-    /// The header's menus while the agent is idle: its model and its reasoning level, as it
-    /// offers them (nothing to pick before it is connected).
-    pub(super) fn acp_menus(&mut self, ui: &mut egui::Ui) {
+    /// The agent's menus: its model and its reasoning level, as it offers them (nothing to pick
+    /// before it is connected). `place` tells the header's from the ones beside the message box.
+    pub(super) fn acp_menus(&mut self, ui: &mut egui::Ui, place: &str) {
         let Some(acp) = self.assistant.acp.as_ref() else {
             ui.label(
                 egui::RichText::new(i18n::tr(self.prefs.language, "its own model"))
@@ -1129,22 +1129,19 @@ impl Atelier {
                 .as_deref()
                 .map(fashioncraft::assistant::model_name)
                 .unwrap_or_default();
-            egui::ComboBox::from_id_salt("acp.model")
+            let search_id = egui::Id::new(("acp.model.search", place));
+            egui::ComboBox::from_id_salt(("acp.model", place))
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     // Every provider's models, as many as the person's Pi has: a search narrows.
-                    let mut search = ui.data(|data| {
-                        data.get_temp::<String>(egui::Id::new("acp.model.search"))
-                            .unwrap_or_default()
-                    });
+                    let mut search =
+                        ui.data(|data| data.get_temp::<String>(search_id).unwrap_or_default());
                     ui.add(
                         egui::TextEdit::singleline(&mut search)
                             .desired_width(f32::INFINITY)
                             .hint_text(i18n::tr(lang, "Search…")),
                     );
-                    ui.data_mut(|data| {
-                        data.insert_temp(egui::Id::new("acp.model.search"), search.clone())
-                    });
+                    ui.data_mut(|data| data.insert_temp(search_id, search.clone()));
                     let needle = search.trim().to_lowercase();
                     for (value, name) in &models {
                         if !needle.is_empty()
@@ -1162,8 +1159,10 @@ impl Atelier {
                     }
                 });
         }
-        if !levels.is_empty() {
-            egui::ComboBox::from_id_salt("acp.thinking")
+        // The header of a narrow panel has no room for the level: it is under the message box.
+        let narrow = place == "header" && ui.max_rect().width() < 420.;
+        if !levels.is_empty() && !narrow {
+            egui::ComboBox::from_id_salt(("acp.thinking", place))
                 .selected_text(level.clone().unwrap_or_default())
                 .show_ui(ui, |ui| {
                     for (value, name) in &levels {

@@ -94,9 +94,13 @@ window through the Assistant's own connection, so **Settings › AI agents** can
 Settings › Permissions apply to its steps as to the other connections': by default it asks before
 saving the project or writing a file, and the card offers Allow, Always in this project and No.
 What a tool returns as a picture (a check's view, a screenshot) shows in its card. What the
-agent says streams as it writes; its
-reasoning shows dim, one block per stretch of it; each tool call is a card you can open; what
-you type while it works waits and goes when the turn ends. **Stop** cancels the message and ends
+agent says streams as it writes; each stretch of its reasoning is a folded **Reasoning** line
+that opens by a click (open while it is written); each tool call is a card you can open; what
+you type while it works waits and goes when the turn ends. A message's copy button shows above
+it on hover (yours at the right, the agent's at the left). A text selection dragged to the top or
+bottom edge of the conversation scrolls it that way, and the wheel keeps scrolling while the
+selection is dragged. The header's model and reasoning menus (and the same two beside **View**,
+under the box) can change them while the agent works: its next step uses the new one. **Stop** cancels the message and ends
 Pi if it does not answer within 8 s. Pictures go with a message as with the other connections
 (pasted, dropped, or chosen), and **View** beside the paperclip attaches a picture of the 3D view
 as the window shows it. New chat ends Pi and forgets this project's conversation; the next

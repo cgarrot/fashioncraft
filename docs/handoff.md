@@ -1,5 +1,39 @@
 # Repository handoff
 
+## The chat's copy buttons, folded reasoning, scroll during a selection, menus while it works; the chat's connection file comes back (`feature/assistant-chat-ux`) — 28 December 2026
+
+- **What changed (panel, `src/atelier/assistant_ui.rs`, `assistant_acp.rs`):** each message
+  has a copy button above it on hover (`assistant_copy`: an `egui::Area` in Foreground order,
+  shown while the pointer is over the message or the button; "Copied" for 1.5 s); each
+  `Entry::Thought` is an `egui::CollapsingHeader` ("Reasoning", closed by default, open while
+  it is the last entry and the agent works: `default_open(live)`), which needed the entries to
+  know their index (`assistant_entry`/`assistant_said` take `at` and `live`). A text selection
+  dragged to an edge of the transcript scrolls it (egui's `ScrollArea` reads neither the wheel
+  nor anything else while a widget is dragged: `dragged_id().is_some()`; the delta goes through
+  `ui.scroll_with_delta_animation(.., ScrollAnimation::none())`, the wheel's smooth delta is
+  applied the same way and cleared). The agent's model and reasoning menus (`acp_menus(ui,
+  place)`, ids per place) are in the header while it works too, and beside **View** under the
+  message box. One new string ("Copied": es, zh, pt).
+- **What changed (hub, `src/atelier/agent_hub.rs`):** `Server` keeps its `Connection`;
+  `set_chat_endpoint(true)` on a running server writes the file again when it is gone or is
+  another's. Found the hard way: a window of a test whose folder another test window shared
+  took the file away when it closed; the first window's agent then answered "FashionCraft's
+  Assistant has no agent connected" to every tool call, and the panel said nothing was wrong.
+- **Measured:** the panel's 71 unit tests (one more:
+  `the_chat_connection_file_comes_back_when_it_went`), `tests/agent.rs` (13), the strict i18n
+  check; `cargo fmt --check` clean. Seen live (release, the development hook, a window captured):
+  the reasoning block is open while it is written and folded once the answer follows (a
+  first version left it open: the folding state was written under an id of its own, not the
+  header's, so the close never reached it); the composer's menus fit at a 486-point panel, and
+  in the 272-point docked panel they are hidden so **Send** stays in view, as is the header's
+  reasoning level. Not exercised live: the copy buttons and the edge scroll (they need a
+  pointer).
+- **Known limits:** the copy button of an answer copies that stretch of text only (an answer
+  with tool calls between two stretches has two buttons); the edge scroll starts 28 points
+  from the edge at 720 points a second, no acceleration; the reasoning is folded per stretch
+  (several stretches in one answer make several lines); a model changed while the agent works
+  is the adapter's `set_model`, applied by Pi to its next request.
+
 ## A project resumes its conversation, and past conversations are listed (`feature/pi-agent-resume`) — 28 December 2026
 
 - **What changed:** the adapter (`agent-pi/acp/fashioncraft-acp.mjs`) keeps the project a
