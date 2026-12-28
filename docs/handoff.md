@@ -6,8 +6,10 @@
   has a copy button above it on hover (`assistant_copy`: an `egui::Area` in Foreground order,
   shown while the pointer is over the message or the button; "Copied" for 1.5 s); each
   `Entry::Thought` is an `egui::CollapsingHeader` ("Reasoning", closed by default, open while
-  it is the last entry and the agent works: `default_open(live)`), which needed the entries to
-  know their index (`assistant_entry`/`assistant_said` take `at` and `live`). A text selection
+  it is the last entry and the agent works: the state is forced through `open` each frame,
+  and a click of the person's stands), which needed the entries to know their index
+  (`assistant_entry`/`assistant_said` take `at` and `live`) and the conversation's
+  `generation` (New chat and a resume count: egui's memory per index is per conversation). A text selection
   dragged to an edge of the transcript scrolls it (egui's `ScrollArea` reads neither the wheel
   nor anything else while a widget is dragged: `dragged_id().is_some()`; the delta goes through
   `ui.scroll_with_delta_animation(.., ScrollAnimation::none())`, the wheel's smooth delta is

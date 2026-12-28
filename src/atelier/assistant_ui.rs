@@ -79,6 +79,9 @@ pub(super) struct AssistantUi {
     /// Whether the panel tried to start the agent on its own (to resume the project's
     /// conversation) for this conversation: not retried each frame after a failure.
     acp_autostart_tried: bool,
+    /// Counts the conversations shown in the panel (New chat, a resume): what is kept per
+    /// entry index in egui's memory (folded reasoning, copy buttons) is per conversation.
+    generation: u64,
     /// What the next message carries as context (Context button): the selection as picks.
     context: Vec<ContextPick>,
     /// The context picker is open (Context with nothing selected, or `@` in the box).
@@ -178,6 +181,7 @@ impl Default for AssistantUi {
             pending_note: None,
             piece_dismissed: Vec::new(),
             acp_autostart_tried: false,
+            generation: 0,
             context: Vec::new(),
             context_picker: false,
             context_picker_at: 0.,
@@ -1885,6 +1889,7 @@ impl Atelier {
     /// Start a new conversation, forgetting the transcript.
     pub(super) fn assistant_new_conversation(&mut self) {
         self.assistant.acp_autostart_tried = false;
+        self.assistant.generation += 1;
         let provider = self.assistant_provider();
         *self
             .assistant
@@ -3710,11 +3715,11 @@ impl Atelier {
                         // A selection dragged to an edge of the transcript scrolls it that way,
                         // and the wheel goes on working while the drag lasts (egui's scroll area
                         // reads neither while something is dragged).
-                        if ui.ctx().dragged_id().is_some() {
+                        let clip = ui.clip_rect();
+                        if ui.ctx().dragged_id().is_some() && ui.rect_contains_pointer(clip) {
                             let dt = ui.input(|i| i.stable_dt).min(0.1);
                             let wheel = ui.input(|i| i.smooth_scroll_delta.y);
                             ui.input_mut(|i| i.smooth_scroll_delta.y = 0.);
-                            let clip = ui.clip_rect();
                             let edge = 28.;
                             let speed = 720.; // points a second
                             let along = match ui.input(|i| i.pointer.interact_pos()) {
@@ -3722,7 +3727,9 @@ impl Atelier {
                                 Some(p) if p.y < clip.top() + edge => speed * dt,
                                 _ => 0.,
                             };
-                            let dy = along - wheel;
+                            // As the scroll area reads the wheel: a delta down moves the
+                            // content up.
+                            let dy = along + wheel;
                             if dy != 0. {
                                 ui.scroll_with_delta_animation(
                                     egui::vec2(0., dy),
@@ -3980,7 +3987,13 @@ impl Atelier {
                                 // Its model and reasoning level, at hand as in the header, when
                                 // the panel is wide enough for them beside Send (the header has
                                 // the model otherwise).
-                                if self.assistant.acp.is_some() && row_width >= 380. {
+                                if self
+                                    .assistant
+                                    .acp
+                                    .as_ref()
+                                    .is_some_and(|acp| acp.opened())
+                                    && row_width >= 380.
+                                    {
                                     ui.add_space(6.);
                                     self.acp_menus(ui, "composer");
                                 }
@@ -4219,7 +4232,7 @@ impl Atelier {
         if let Some(plan) = plan {
             plan_card(ui, lang, plan, running);
         }
-        self.assistant_steps(ui, key, &answer[first..=last], running);
+        self.assistant_steps(ui, key, key + first, &answer[first..=last], running);
         // A long job's open card stays in sight, out of the folded steps.
         for (k, entry) in answer[first..=last].iter().enumerate() {
             if matches!(
@@ -4258,7 +4271,14 @@ impl Atelier {
     /// An answer's steps in the project, folded into "7 steps in the project · 14 s"; a click
     /// opens them: each with its mark, name and detail, a failure's message, what the model
     /// said between them, and their pictures. Open while the turn runs.
-    fn assistant_steps(&self, ui: &mut egui::Ui, key: usize, span: &[Entry], running: bool) {
+    fn assistant_steps(
+        &self,
+        ui: &mut egui::Ui,
+        key: usize,
+        span_at: usize,
+        span: &[Entry],
+        running: bool,
+    ) {
         let lang = self.prefs.language;
         let visuals = ui.visuals().clone();
         let steps: Vec<&Entry> = span
@@ -4494,7 +4514,7 @@ impl Atelier {
                                 Entry::LongJob {
                                     answered: false, ..
                                 } => {}
-                                other => self.assistant_entry(ui, key + k, other, false),
+                                other => self.assistant_entry(ui, span_at + k, other, false),
                             }
                         }
                     });
@@ -4558,7 +4578,7 @@ impl Atelier {
         {
             return;
         }
-        let id = egui::Id::new(("assistant.copy", at));
+        let id = egui::Id::new(("assistant.copy", self.assistant.generation, at));
         let now = ui.input(|i| i.time);
         let copied = ui.ctx().data(|d| d.get_temp::<f64>(id));
         let pos = if right {
@@ -4577,6 +4597,10 @@ impl Atelier {
                     .inner_margin(egui::Margin::same(2))
                     .show(ui, |ui| {
                         let done = copied.is_some_and(|t| now - t < 1.5);
+                        if copied.is_some() {
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_millis(1600));
+                        }
                         let tip = if done { "Copied" } else { "Copy" };
                         if super::icons::icon_only(
                             ui,
@@ -4737,7 +4761,8 @@ impl Atelier {
                 // while it is written (the last thing in the panel and the agent at work), then
                 // closed again; a click of the person's, during or after, stands. The state is
                 // set through the header (`open`): its id is its own.
-                let mode_id = egui::Id::new(("assistant.thought.mode", at));
+                let generation = self.assistant.generation;
+                let mode_id = egui::Id::new(("assistant.thought.mode", generation, at));
                 let mut mode = ui.ctx().data(|d| d.get_temp::<u8>(mode_id)).unwrap_or(0);
                 // 0: untouched (opened by the app while written); 1: settled, the header's own
                 // clicks; 2: the person closed it while it was written: shut once more.
@@ -4757,7 +4782,7 @@ impl Atelier {
                 let shown = egui::CollapsingHeader::new(
                     egui::RichText::new(tr("Reasoning")).size(12.).weak(),
                 )
-                .id_salt(("assistant.thought", at))
+                .id_salt(egui::Id::new(("assistant.thought", generation, at)))
                 .open(forced)
                 .show_unindented(ui, |ui| {
                     ui.add(

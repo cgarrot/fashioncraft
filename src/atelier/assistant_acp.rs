@@ -60,6 +60,8 @@ pub(super) struct AcpChat {
     opened: bool,
     /// When the adapter was started.
     started: Instant,
+    /// When the chat's connection file was last looked for.
+    chat_checked: Instant,
     /// Since when the person asked to stop and the agent has not answered.
     stopping: Option<Instant>,
     /// What the agent told of itself with its last reply (`_meta`: for a Pi adapter, `pi.model`
@@ -121,6 +123,10 @@ impl AcpChat {
     /// Whether the list of the project's past conversations is open.
     pub(super) fn history_open(&self) -> bool {
         self.history_open
+    }
+    /// Whether the agent's session is open (there is a model and a level to pick).
+    pub(super) fn opened(&self) -> bool {
+        self.opened
     }
     /// What the agent told of itself under `key` (`_meta.pi.key`, or `_meta.key` for an agent
     /// that tells it flat).
@@ -368,6 +374,7 @@ impl Atelier {
             list_only,
             opened: false,
             started: Instant::now(),
+            chat_checked: Instant::now(),
             stopping: None,
             meta: Value::Null,
             config: Vec::new(),
@@ -431,6 +438,23 @@ impl Atelier {
     /// Once a frame: what the agent wrote (at most [`FRAME_BUDGET`] messages), then what is due
     /// for showing.
     pub(super) fn acp_poll(&mut self, ctx: &egui::Context) {
+        // The chat's connection file can go while the agent runs (another window of the
+        // folder, closed, removes it): looked for every second, written again if it went.
+        if self
+            .assistant
+            .acp
+            .as_ref()
+            .is_some_and(|acp| acp.chat_checked.elapsed() >= Duration::from_secs(1))
+        {
+            if let Err(e) = self.agent.set_chat_endpoint(true, ctx) {
+                self.assistant.entries.push(Entry::Problem(format!(
+                    "FashionCraft could not open its connection for the agent: {e}"
+                )));
+            }
+            if let Some(acp) = self.acp() {
+                acp.chat_checked = Instant::now();
+            }
+        }
         enum After {
             Nothing,
             Ready,
@@ -1495,6 +1519,7 @@ mod tests {
             opening: String::new(),
             opened: true,
             started: Instant::now(),
+            chat_checked: Instant::now(),
             stopping: None,
             meta: json!({"pi": {"model": "zai/glm-5.4", "thinking": "high", "sessionId": "s"}}),
             config: Vec::new(),
