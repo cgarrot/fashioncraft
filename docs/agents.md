@@ -109,8 +109,12 @@ your messages and the agent's answers, and its past tool calls as cards (they ar
 run again; the reasoning is not kept). **Past conversations** in the header lists this project's
 conversations (the last first, by their first message and date); a click resumes one in place of
 the panel's conversation, and the project reopens on it. **New chat** forgets the project's
-conversation (the list still has it). A project that was never saved has no conversation of its
-own: it starts a new one each time and never takes another's. The conversations are Pi's own
+conversation (the list still has it: the button starts Pi for the list alone). A project that
+was never saved has no conversation of its own: it starts a new one each time and never takes
+another's. When the agent had to stop mid-conversation (it was ended, or died), the next
+message resumes it behind the scenes: Pi keeps its memory of it. When a saved conversation
+cannot be found any more (its file was deleted), the panel says so and your message starts a
+new one. The conversations are Pi's own
 session files, in the folder FashionCraft made for Pi (`session/pi-agent`), with an index of
 its own (`acp-sessions.json`): the list and the resume read them, nothing is kept in the
 project file.

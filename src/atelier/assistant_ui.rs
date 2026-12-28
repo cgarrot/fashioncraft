@@ -3223,7 +3223,8 @@ impl Atelier {
                     // An agent's conversations of this project: a click on one resumes it.
                     history_at = Some(ui.cursor().left_bottom() + egui::vec2(0., 4.));
                     if settings.provider.is_agent()
-                        && self.assistant.acp.is_some()
+                        && (self.assistant.acp.is_some()
+                            || !self.assistant_project_key().is_empty())
                         && super::icons::icon_only(
                             ui,
                             super::icons::Icon::Undo,
@@ -3236,7 +3237,8 @@ impl Atelier {
                         )
                         .clicked()
                     {
-                        self.acp_history();
+                        let ctx = ui.ctx().clone();
+                        self.acp_history(&ctx);
                     }
                     if super::icons::icon_only(
                         ui,
@@ -3605,7 +3607,7 @@ impl Atelier {
             self.assistant.acp_autostart_tried = true;
             let opening = self.assistant_opening_notes(true);
             let at = self.assistant.entries.len();
-            self.acp_start(ctx, &opening, at);
+            self.acp_start(ctx, &opening, at, false);
         }
         self.assistant_updates(ctx);
         // Read every frame, so a ⌘V made elsewhere is not taken for one in the chat later.

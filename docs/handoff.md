@@ -34,12 +34,27 @@
   what exposed the two ordering faults fixed here (the message sent before the agent started
   counted as a conversation; the session is Ready before its last replay is shown, so the
   replay was decided per event, not per state).
+- **Review (a second thread; two blockers, fixed in the follow-up commit):** the list closed
+  in the frame that opened it (the opening click is outside it: `history_at` is the time it
+  opened, and that frame's clicks are not ones outside it); a `session/load` that failed was
+  silent and the stale session id stayed (now what was said and the error are placed, the id is
+  forgotten, and the message that waited starts a new conversation with a notice; an
+  autostart that fails says so and the next message starts fresh). Also from it: the project's
+  conversation is resumed whenever the agent starts, so one that died mid-conversation gets
+  Pi's memory back (the replay is not shown then); after New chat the **Past conversations**
+  button stays: the agent starts for the list alone (no conversation opens, the panel is not
+  busy, the first message starts it properly); the list closes when a message is sent;
+  `acp_resume` opens the session with the conversation's notes, as a first message does;
+  `shift_keys` has no `expect`.
 - **Known limits:** **Past conversations** and the resume on opening the panel were not
   exercised live (the development hook sends a message on the first frame; the panel opens
   closed). The list shows the first message as the title (truncated) and the date; no search,
   no delete. The replay shows no reasoning. Resuming replaces the panel's conversation without
   asking (New chat does the same). The development hook (debug builds) sends before the panel
-  opens, so in a debug build the resume comes with the first message only.
+  opens, so in a debug build the resume comes with the first message only. The project's key
+  is the one at the agent's start: a project saved after its first message is not recorded
+  until the agent starts again, and another project opened without New chat goes on in the
+  first one's conversation (under its key).
 
 ## The context picker, `@` in the box, and a segment's chip lighting it up (`feature/assistant-context-picker`) — 28 December 2026
 

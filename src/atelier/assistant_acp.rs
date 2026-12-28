@@ -93,16 +93,26 @@ pub(super) struct AcpChat {
     replay_done: bool,
     /// The conversations the adapter kept for this project, as last asked.
     history: Vec<fashioncraft::acp::Conversation>,
-    /// Whether the list of past conversations is open.
+    /// Whether the list of past conversations is open, and when it opened (the click that
+    /// opened it is not one outside it).
     history_open: bool,
+    history_at: f64,
+    /// The list was asked before the agent was known: it goes once `initialize` is answered.
+    history_wanted: bool,
+    /// The agent was started for the list alone (after New chat): no conversation opens, the
+    /// panel is not busy, and the first message starts it again properly.
+    list_only: bool,
     /// The tool cards open, by call id and their place in the chat.
     open_tools: Vec<(String, usize)>,
 }
 
 impl AcpChat {
-    /// A message is being answered, or waits for the session to open.
+    /// A message is being answered, or waits for the session to open (an agent started for
+    /// the list alone is idle).
     pub(super) fn busy(&self) -> bool {
-        self.process.is_some() && matches!(self.session.state(), State::Starting | State::InTurn)
+        self.process.is_some()
+            && !self.list_only
+            && matches!(self.session.state(), State::Starting | State::InTurn)
     }
     /// Whether the person asked to stop and the agent has not answered yet.
     pub(super) fn stopping(&self) -> bool {
@@ -228,8 +238,14 @@ impl Atelier {
         opening: &[String],
         message_from: usize,
     ) {
-        if self.assistant.acp.is_none() && !self.acp_start(ctx, opening, message_from) {
+        if self.assistant.acp.as_ref().is_some_and(|acp| acp.list_only) {
+            self.acp_end_process(false);
+        }
+        if self.assistant.acp.is_none() && !self.acp_start(ctx, opening, message_from, false) {
             return;
+        }
+        if let Some(acp) = self.acp() {
+            acp.history_open = false;
         }
         let Some(acp) = self.acp() else { return };
         acp.pending = Some(prompt_parts(text, attachments));
@@ -243,6 +259,7 @@ impl Atelier {
         _ctx: &egui::Context,
         opening: &[String],
         replay_at: usize,
+        list_only: bool,
     ) -> bool {
         let project = self.assistant_project_key();
         // The conversation the panel shows, the message being sent aside (its entries begin
@@ -252,8 +269,10 @@ impl Atelier {
             .iter()
             .any(|entry| matches!(entry, Entry::You(_)));
         // Only a project with a file has a conversation of its own: an unsaved one would take
-        // another's.
-        let resume = (!project.is_empty() && !shows_conversation)
+        // another's. It is resumed whenever the agent starts: into an empty panel (shown), or
+        // after the agent died mid-conversation (Pi keeps its memory of it; the replay would
+        // repeat what the panel shows, and is not shown).
+        let resume = (!project.is_empty() && !list_only)
             .then(|| self.prefs.ai.agent_sessions.get(&project).cloned())
             .flatten();
         let programs = match acp_process::programs() {
@@ -338,12 +357,15 @@ impl Atelier {
             opening: prompt,
             project,
             resume,
-            show_replay: !shows_conversation,
+            show_replay: !shows_conversation && !list_only,
             replay_at,
             replayed: Vec::new(),
             replay_done: false,
             history: Vec::new(),
             history_open: false,
+            history_at: 0.,
+            history_wanted: false,
+            list_only,
             opened: false,
             started: Instant::now(),
             stopping: None,
@@ -458,7 +480,22 @@ impl Atelier {
         if matches!(after, After::Nothing) {
             events.extend(acp.session.flush(Instant::now()));
             // `initialize` answered: the session opens now.
-            if !acp.opened && !acp.session.agent().is_empty() {
+            if acp.list_only {
+                // No conversation opens; the list goes once the agent is known.
+                if acp.history_wanted && !acp.session.agent().is_empty() {
+                    acp.history_wanted = false;
+                    match acp.session.history(Some(&acp.project)) {
+                        Ok(request) => {
+                            if let Some(process) = acp.process.as_mut()
+                                && let Err(e) = process.send(&request)
+                            {
+                                events.push(Event::Failed(e));
+                            }
+                        }
+                        Err(e) => events.push(Event::Failed(e)),
+                    }
+                }
+            } else if !acp.opened && !acp.session.agent().is_empty() {
                 acp.opened = true;
                 match acp.session.open(
                     &acp.work,
@@ -485,7 +522,9 @@ impl Atelier {
                 let why = "Pi did not confirm the stop in time: the agent was ended.".to_owned();
                 events.extend(acp.session.abandon(&why));
                 after = After::Ended(why);
-            } else if acp.session.state() == State::Starting && acp.started.elapsed() >= START_GRACE
+            } else if !acp.list_only
+                && acp.session.state() == State::Starting
+                && acp.started.elapsed() >= START_GRACE
             {
                 let why = "Pi did not answer in time: the agent did not start. Is Pi signed in to a model? \
                            Send the message again to try once more."
@@ -839,7 +878,10 @@ impl Atelier {
                 acp.replayed.extend(tail);
             }
         }
-        if replay_done_now && let Some(acp) = self.acp() {
+        // Whole, or cut by a failure (what was said, and what went wrong, is shown either way).
+        if (replay_done_now || failed)
+            && let Some(acp) = self.acp()
+        {
             let replayed = std::mem::take(&mut acp.replayed);
             let at = acp.replay_at;
             place_replay(
@@ -850,14 +892,46 @@ impl Atelier {
                 &mut self.assistant.turn_times,
             );
         }
+        let mut restarted = false;
         if failed {
-            // A start that failed frees the panel: nothing runs, the next message starts again.
+            // A conversation that could not be resumed (its file is gone, the folder was
+            // copied) is forgotten; the message that waited starts a new one, and is answered.
+            let stale = self
+                .assistant
+                .acp
+                .as_ref()
+                .filter(|acp| acp.resume.is_some())
+                .map(|acp| (acp.project.clone(), acp.pending.clone(), acp.replay_at));
             if let Some(acp) = self.acp() {
                 acp.stopping = None;
             }
-            self.acp_end_process(false);
+            if let Some((project, pending, at)) = stale {
+                self.prefs.ai.agent_sessions.remove(&project);
+                self.prefs_dirty = true;
+                if let Some(pending) = pending {
+                    self.acp_end_process(false);
+                    self.assistant.entries.push(Entry::Notice(
+                        i18n::tr(
+                            self.prefs.language,
+                            "The project's conversation could not be resumed: this message starts a \
+                             new one.",
+                        )
+                        .to_owned(),
+                    ));
+                    let opening = self.assistant_opening_notes(true);
+                    restarted = self.acp_start(ctx, &opening, at, false);
+                    if restarted && let Some(acp) = self.acp() {
+                        acp.pending = Some(pending);
+                        self.acp_begin_turn();
+                    }
+                }
+            }
+            // A start that failed frees the panel: nothing runs, the next message starts again.
+            if !restarted {
+                self.acp_end_process(false);
+            }
         }
-        if ended || failed {
+        if ended || (failed && !restarted) {
             if let Some((_, (_, end))) = self.assistant.turn_times.iter_mut().next_back() {
                 end.get_or_insert_with(Instant::now);
             }
@@ -1129,15 +1203,28 @@ impl Atelier {
     }
 
     /// Asks the adapter for the conversations it kept for this project, and opens their list.
-    pub(super) fn acp_history(&mut self) {
+    pub(super) fn acp_history(&mut self, ctx: &egui::Context) {
+        if self.assistant.acp.is_none() {
+            // New chat ended the agent: it starts for the list alone, no conversation opens.
+            let at = self.assistant.entries.len();
+            if !self.acp_start(ctx, &[], at, true) {
+                return;
+            }
+        }
         let Some(acp) = self.acp() else {
             return;
         };
         acp.history_open = true;
+        acp.history_at = ctx.input(|i| i.time);
         // A project without a file has no conversation of its own: the adapter would answer with
         // every project's (no project to filter by), and none is this one's.
         if acp.project.is_empty() {
             acp.history.clear();
+            return;
+        }
+        // The agent is starting: the list goes once it answered `initialize` (acp_poll).
+        if acp.session.agent().is_empty() {
+            acp.history_wanted = true;
             return;
         }
         match acp.session.history(Some(&acp.project)) {
@@ -1204,10 +1291,16 @@ impl Atelier {
                 });
                 any_clicked = response.response.hovered() || response.response.clicked();
             });
+        let opened_now = self
+            .assistant
+            .acp
+            .as_ref()
+            .is_some_and(|acp| acp.history_at == ui.input(|i| i.time));
         let area = ui
             .ctx()
             .memory(|m| m.area_rect(egui::Id::new("assistant.acp.history")));
         if let Some(area) = area
+            && !opened_now
             && ui.input(|i| i.pointer.any_click())
             && !any_clicked
             && ui
@@ -1223,6 +1316,10 @@ impl Atelier {
         if close && let Some(acp) = self.acp() {
             acp.history_open = false;
         }
+        // An agent started for the list alone ends with it.
+        if close && self.assistant.acp.as_ref().is_some_and(|acp| acp.list_only) {
+            self.acp_end_process(false);
+        }
     }
 
     /// Resumes a past conversation of this project: the panel forgets what it shows, the agent
@@ -1236,7 +1333,8 @@ impl Atelier {
         self.prefs.ai.agent_sessions.insert(project, session_id);
         self.prefs_dirty = true;
         let at = self.assistant.entries.len();
-        self.acp_start(ctx, &[], at);
+        let opening = self.assistant_opening_notes(true);
+        self.acp_start(ctx, &opening, at, false);
     }
 
     /// Ends the agent's process: in the background while the window goes on (its stdin closes
@@ -1411,6 +1509,9 @@ mod tests {
             replay_done: false,
             history: Vec::new(),
             history_open: false,
+            history_at: 0.,
+            history_wanted: false,
+            list_only: false,
             open_model: None,
             open_tools: Vec::new(),
         };
@@ -1530,7 +1631,8 @@ fn place_replay<T>(
 fn shift_keys<T>(map: &mut std::collections::BTreeMap<usize, T>, at: usize, moved: usize) {
     let keys: Vec<usize> = map.range(at..).map(|(k, _)| *k).collect();
     for k in keys.into_iter().rev() {
-        let value = map.remove(&k).expect("a key just listed");
-        map.insert(k + moved, value);
+        if let Some(value) = map.remove(&k) {
+            map.insert(k + moved, value);
+        }
     }
 }

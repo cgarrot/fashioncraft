@@ -2858,6 +2858,9 @@ fn spanish(text: &str) -> Option<&'static str> {
         }
         "Copy conversation" => "Copiar la conversación",
         "Conversation copied" => "Conversación copiada",
+        "The project's conversation could not be resumed: this message starts a new one." => {
+            "La conversación del proyecto no se pudo retomar: este mensaje inicia una nueva."
+        }
         "Reading a piece" => "Leyendo una pieza",
         "Selecting" => "Seleccionando",
         "Creating a piece" => "Creando una pieza",
