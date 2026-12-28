@@ -3547,9 +3547,6 @@ pub(super) fn chinese(text: &str) -> Option<&'static str> {
         "Add what is selected to this message's context: a piece, a point, a segment or a seam" => {
             "将所选内容加入此消息的上下文：裁片、点、线段或缝"
         }
-        "Select a piece, a point, a segment or a seam first, then Context." => {
-            "请先选择裁片、点、线段或缝，再点击「上下文」。"
-        }
         "Segments" => "线段",
         "Internal lines" => "内部线",
         "VIEWPORT DISPLAY" => "视口显示",

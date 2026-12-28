@@ -1619,9 +1619,6 @@ fn spanish(text: &str) -> Option<&'static str> {
             "Añade lo seleccionado al contexto de este mensaje: una pieza, un punto, un segmento \
              o una costura"
         }
-        "Select a piece, a point, a segment or a seam first, then Context." => {
-            "Selecciona antes una pieza, un punto, un segmento o una costura, luego Contexto."
-        }
         "Attach a picture of the 3D view to the next message" => {
             "Adjuntar una imagen de la vista 3D al próximo mensaje"
         }

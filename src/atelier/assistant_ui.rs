@@ -80,6 +80,9 @@ pub(super) struct AssistantUi {
     context: Vec<ContextPick>,
     /// The context picker is open (Context with nothing selected, or `@` in the box).
     context_picker: bool,
+    /// The time of the frame it opened in: the click that opened it falls outside the picker's
+    /// area, and must not close it at once.
+    context_picker_at: f64,
     /// The piece whose points, segments and lines the picker shows.
     context_expanded: Option<String>,
     /// The next message, written while the assistant works: it goes when the turn ends.
@@ -173,6 +176,7 @@ impl Default for AssistantUi {
             piece_dismissed: Vec::new(),
             context: Vec::new(),
             context_picker: false,
+            context_picker_at: 0.,
             context_expanded: None,
             queued: None,
             asking: None,
@@ -1526,7 +1530,7 @@ impl Atelier {
     /// **Context**: what is selected becomes part of the next message — a seam, a segment or
     /// internal line, a point, or the pieces when nothing finer is selected. Nothing selected
     /// says so.
-    fn assistant_add_context(&mut self) {
+    fn assistant_add_context(&mut self, ctx: &egui::Context) {
         let a = &self.authoring;
         let picks = context_picks(
             &self.selected_panels(),
@@ -1538,7 +1542,7 @@ impl Atelier {
         );
         if picks.is_empty() {
             // Nothing selected: the picker names what to add.
-            self.assistant.context_picker = true;
+            self.assistant_open_context_picker(ctx);
             return;
         }
         for pick in picks {
@@ -1593,7 +1597,15 @@ impl Atelier {
         }
     }
 
-    /// The context picker: every piece (its outline points, segments and internal lines once
+    /// Opens the context picker, remembering the frame (by its time): the click that opened it
+    /// is outside the picker's area and must not close it at once.
+    fn assistant_open_context_picker(&mut self, ctx: &egui::Context) {
+        self.assistant.context_picker = true;
+        // One time for a whole frame.
+        self.assistant.context_picker_at = ctx.input(|i| i.time);
+    }
+
+    /// The context picker: every piece (its outline points, segments and lines once
     /// opened) and every seam, a click on one adds it to the message's context. Open while
     /// `context_picker` is; Esc, a click elsewhere or Close ends it. Hovering a segment lights
     /// it up in the views, as hovering it on the board does.
@@ -1624,6 +1636,7 @@ impl Atelier {
             });
         }
         let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let opened_now = self.assistant.context_picker_at == ui.ctx().input(|i| i.time);
         egui::Area::new(egui::Id::new("assistant.context.picker"))
             .order(egui::Order::Foreground)
             .fixed_pos(at)
@@ -1640,7 +1653,7 @@ impl Atelier {
                                 let toggle = ui
                                     .selectable_label(
                                         open,
-                                        format!("{} {}", if open { "▾" } else { "▸" }, panel.name),
+                                        format!("{} {}", if open { "–" } else { "▶" }, panel.name),
                                     )
                                     .on_hover_text(i18n::tr(lang, "Points"));
                                 if toggle.clicked() {
@@ -1794,6 +1807,7 @@ impl Atelier {
             .ctx()
             .memory(|m| m.area_rect(egui::Id::new("assistant.context.picker")));
         if let Some(area) = area
+            && !opened_now
             && ui.input(|i| i.pointer.any_click())
             && ui
                 .input(|i| i.pointer.interact_pos())
@@ -3798,12 +3812,17 @@ impl Atelier {
                             })
                             .inner;
                         super::demo::mark(ui.ctx(), "assistant.input", field.rect);
-                        // `@` typed at the end of the box opens the context picker, and goes.
-                        if field.has_focus()
-                            && self.assistant.input.ends_with('@')
-                        {
+                        // `@` typed at the end of the box, at its start or after a space
+                        // (a mention, not the middle of an address), opens the context
+                        // picker and goes; while it works, nothing opens.
+                        let mention = self
+                            .assistant
+                            .input
+                            .strip_suffix('@')
+                            .is_some_and(|before| before.is_empty() || before.ends_with(char::is_whitespace));
+                        if field.has_focus() && mention && !busy {
                             self.assistant.input.pop();
-                            self.assistant.context_picker = true;
+                            self.assistant_open_context_picker(ui.ctx());
                         }
                         ui.horizontal(|ui| {
                             let attach = ui
@@ -3844,7 +3863,7 @@ impl Atelier {
                                 ));
                             let context_at = context.rect.left_bottom() + egui::vec2(0., 4.);
                             if context.clicked() {
-                                self.assistant_add_context();
+                                self.assistant_add_context(ui.ctx());
                             }
                             if self.assistant.context_picker {
                                 self.assistant_context_picker(ui, context_at);
@@ -5482,7 +5501,7 @@ mod tests {
         super::workspace::style(&ctx);
         let mut output = ctx.run_ui(Default::default(), |_| {});
         output.textures_delta.clear();
-        for mark in ["✓", "✗", "…", "•"] {
+        for mark in ["✓", "✗", "…", "•", "▶", "–"] {
             let font = eframe::egui::FontId::proportional(13.);
             assert!(
                 ctx.fonts_mut(|f| f.has_glyphs(&font, mark)),

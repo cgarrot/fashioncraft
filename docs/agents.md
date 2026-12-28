@@ -130,7 +130,7 @@ the next message as numbered chips (× takes one off); the model is told each on
 and seam, so "make 2 longer" names it without a lookup, and the chips stay under your message.
 With nothing selected, Context (or `@` typed in the box) opens a picker: every piece, and under
 a piece its outline points, its segments and its internal lines; every seam. Hovering a
-segment's chip lights it up in the 2D and 3D views.
+segment's chip lights it up in the 2D and 3D views (an internal line in the 2D view).
 With pieces selected, the message box shows **This piece:
 …**: the message is about them, and × takes them off until the selection changes. While it works,
 the step in progress shows its time (a simulation, how far it got of its seconds), and what you
