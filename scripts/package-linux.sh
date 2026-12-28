@@ -26,6 +26,11 @@ mkdir -p "$root/bin" "$root/share/fashioncraft/assets/makehuman" \
     "$root/share/fashioncraft/assets/fonts" "$root/share/applications" "$root/share/doc/fashioncraft"
 # fashioncraft-cli beside it: AI agents start `fashioncraft-cli mcp`.
 cp target/release/fashioncraft target/release/fashioncraft-cli "$root/bin/"
+# agent-pi beside them: FashionCraft's Pi adapter for the Assistant (Pi as an agent), which the
+# app looks for next to its executable (so inside the AppImage too). Its tests are not shipped;
+# node and pi stay the person's to install.
+mkdir -p "$root/bin/agent-pi"
+cp -R agent-pi/acp agent-pi/bin agent-pi/package.json agent-pi/README.md "$root/bin/agent-pi/"
 strip "$root/bin/fashioncraft" "$root/bin/fashioncraft-cli" 2>/dev/null || true
 for file in mannequin.obj arrangement.json measurements.json LICENSE.ASSETS.md provenance.json; do
     cp "assets/makehuman/$file" "$root/share/fashioncraft/assets/makehuman/"

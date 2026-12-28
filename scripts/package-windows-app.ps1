@@ -27,6 +27,11 @@ foreach ($file in 'mannequin.obj', 'arrangement.json', 'measurements.json', 'LIC
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'assets\fonts') | Out-Null
 Copy-Item assets\fonts\NotoSansSC-Regular.otf, assets\fonts\OFL-NotoSansSC.txt (Join-Path $stage 'assets\fonts')
 Copy-Item LICENSE, THIRD_PARTY_NOTICES.md $stage
+# agent-pi beside them: FashionCraft's Pi adapter for the Assistant (Pi as an agent), which the
+# app looks for next to its executable. Its tests are not shipped; node and pi stay the person's.
+New-Item -ItemType Directory -Force -Path (Join-Path $stage 'agent-pi') | Out-Null
+Copy-Item -Recurse agent-pi\acp, agent-pi\bin (Join-Path $stage 'agent-pi')
+Copy-Item agent-pi\package.json, agent-pi\README.md (Join-Path $stage 'agent-pi')
 
 python -c "from PIL import Image; Image.open('assets/branding/fashioncraft-icon.png').save('$dist/fashioncraft.ico', sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])"
 if ($LASTEXITCODE -ne 0) { throw 'icon conversion failed' }

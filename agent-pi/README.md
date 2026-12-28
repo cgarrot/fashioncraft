@@ -44,6 +44,11 @@ resolves node and pi at run time; the committed `bin/fashioncraft-acp` is that l
 When the app starts the adapter itself it passes its session folder in
 `FASHIONCRAFT_ACP_DIR`, which wins over the launcher's default.
 
+Every package ships `acp/`, `bin/`, `package.json` and this README beside the program (the
+installer's `agent-pi` folder, the app's `Contents/MacOS/agent-pi`, the tarball's and the
+AppImage's `bin/agent-pi`): the app looks for the adapter next to its executable. `test/` is not
+shipped. Node and Pi are the person's to install; the settings page names what is missing.
+
 ## Profiles (`FASHIONCRAFT_ACP_PROFILE`)
 
 | profile | Pi dir | tools | for |

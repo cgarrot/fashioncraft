@@ -37,6 +37,34 @@
             <RegistryValue Root="HKCU" Key="Software\FashionCraft" Name="Cli"
                            Type="integer" Value="1" KeyPath="yes" />
           </Component>
+          <!-- agent-pi: FashionCraft's Pi adapter for the Assistant (Pi as an agent), beside the
+               program: the app looks for it next to its executable. Node and pi stay the
+               person's to install. Its own component, with a folder of its own. -->
+          <Directory Id="AgentPiFolder" Name="agent-pi">
+            <Directory Id="AgentPiAcpFolder" Name="acp">
+              <Component Id="AgentPiAcp" Guid="3E7A1C44-5B2D-4F8E-9A60-B4D7C2E1F353">
+                <Files Include="$(var.Stage)\agent-pi\acp\*" />
+                <RegistryValue Root="HKCU" Key="Software\FashionCraft" Name="AgentPiAcp"
+                               Type="integer" Value="1" KeyPath="yes" />
+                <RemoveFolder Id="RemoveAgentPiAcpFolder" On="uninstall" />
+              </Component>
+            </Directory>
+            <Directory Id="AgentPiBinFolder" Name="bin">
+              <Component Id="AgentPiBin" Guid="A1D4F7E2-8C3B-4E5A-9F61-2C8B0D3E7A94">
+                <Files Include="$(var.Stage)\agent-pi\bin\*" />
+                <RegistryValue Root="HKCU" Key="Software\FashionCraft" Name="AgentPiBin"
+                               Type="integer" Value="1" KeyPath="yes" />
+                <RemoveFolder Id="RemoveAgentPiBinFolder" On="uninstall" />
+              </Component>
+            </Directory>
+            <Component Id="AgentPi" Guid="C5B8E2F6-1A4D-4C7B-8E30-6F9A2D4B1C75">
+              <File Id="agent_pi_package.json" Source="$(var.Stage)\agent-pi\package.json" />
+              <File Id="agent_pi_README.md" Source="$(var.Stage)\agent-pi\README.md" />
+              <RegistryValue Root="HKCU" Key="Software\FashionCraft" Name="AgentPi"
+                             Type="integer" Value="1" KeyPath="yes" />
+              <RemoveFolder Id="RemoveAgentPiFolder" On="uninstall" />
+            </Component>
+          </Directory>
           <Directory Id="AssetsFolder" Name="assets">
             <Directory Id="MakeHumanFolder" Name="makehuman">
               <Component Id="Assets" Guid="FDB7CEF3-3BB4-4A0D-93AF-CEC822C05FE1">

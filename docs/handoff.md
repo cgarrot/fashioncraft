@@ -1,5 +1,21 @@
 # Repository handoff
 
+## The Pi adapter ships with every package (`feature/pi-agent-packaging` from `338dbd9`) — 28 December 2026
+
+- **What changed:** the four packages put `agent-pi/` (`acp/`, `bin/`, `package.json`, `README.md`;
+never `test/`) beside the program, where the app looks for it next to its executable
+(`acp_process::programs`): `Contents/MacOS/agent-pi` in the macOS bundle (`scripts/package-macos.sh`),
+`agent-pi/` in the Windows portable folder (`scripts/package-windows-app.ps1`), an `agent-pi`
+folder of its own in the installer with its components and removal (`packaging/windows/
+fashioncraft.wxs`), `bin/agent-pi` in the Linux tarball and so in the AppImage
+(`scripts/package-linux.sh`). Node and Pi are still the person's to install.
+- **Measured:** `tests/windows_installer.rs` (4): the adapter's folder lies inside the install
+folder, holds `acp\*`, `bin\*`, `package.json` and `README.md`, is removed with the product,
+and ships no test. The scripts themselves were not run (macOS and Linux packaging and WiX run in
+CI's release workflow).
+- **Known limits:** a package without Node or Pi on the machine names what is missing in the
+Assistant's settings and offers nothing to install.
+
 ## The chat's own connection, the permissions gate and pictures in the cards (Phase 3 of the Pi agent chat) (`feature/pi-agent-acp-engine`) — 28 December 2026
 
 No physics, solver or file-format change. Follows Phase 2b on its branch, with the CLI half
