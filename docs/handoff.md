@@ -1,5 +1,27 @@
 # Repository handoff
 
+## The message's context as numbered chips (`feature/assistant-context-picks` from `fcc3a45`) — 28 December 2026
+
+- **What changed:** **Context** beside the Assistant's message box, for every connection: what
+  is selected — a seam, a segment or internal line, a point, or the pieces when nothing finer is
+  selected — becomes numbered chips of the next message (`ContextPick`, × takes one off, at
+  most 12). The model is told each one in the message's note, numbered as the chat shows it
+  (`context_note`: a piece by name; an outline point with its place on the 2D board; a segment
+  with its end points, length, facing and seams, or an internal line with its length and seams;
+  a seam with its two sides and lengths — from the same `agent_ops::piece_detail` and
+  `describe_seams` the tools use; a segment is found by the name the board gives it, or by its
+  number), so "make 2 longer" needs no lookup. With chips, the "This piece" note is not added
+  (the pieces are implied). The chips stay under the message (`Entry::Context`, numbered as the
+  chips above the box), go in the conversation's log (`context`) and its copied text; New chat
+  forgets them; the button does nothing while a turn runs (the chips are then hidden).
+- **Measured:** one unit test (`the_selection_becomes_picks_and_the_picks_a_note_for_the_model`):
+  the pieces alone; a point implies its piece; seam, segment and point in that order, twelve at
+  most; the note's three lines on a drafted t-shirt with the names its edges really have; a seam
+  by its id; a piece that is not there in its short form. Not exercised in a window (the
+  development hook cannot select on the board).
+- **Known limits:** a piece renamed after the pick keeps the name it had. Hovering a chip does
+  not highlight its target.
+
 ## The Pi adapter ships with every package (`feature/pi-agent-packaging` from `338dbd9`) — 28 December 2026
 
 - **What changed:** the four packages put `agent-pi/` (`acp/`, `bin/`, `package.json`, `README.md`;

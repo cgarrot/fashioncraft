@@ -76,6 +76,8 @@ pub(super) struct AssistantUi {
     /// The selection whose "This piece" chip the person took off the message: it comes back
     /// when the selection changes.
     piece_dismissed: Vec<String>,
+    /// What the next message carries as context (Context button): the selection as picks.
+    context: Vec<ContextPick>,
     /// The next message, written while the assistant works: it goes when the turn ends.
     queued: Option<String>,
     /// Where to answer the step that asks first while its card waits, and since when (the
@@ -165,6 +167,7 @@ impl Default for AssistantUi {
             restore_points: Default::default(),
             pending_note: None,
             piece_dismissed: Vec::new(),
+            context: Vec::new(),
             queued: None,
             asking: None,
             asked_at: None,
@@ -186,6 +189,8 @@ enum Entry {
     Attached(Vec<String>),
     /// The pieces the next message is about (its "This piece" chip), by name.
     About(Vec<String>),
+    /// What the message carries as context, as the chips show it ("front · point 7").
+    Context(Vec<String>),
     Model(String),
     /// The agent's reasoning (ACP): dim, apart from what it says to the person.
     Thought(String),
@@ -223,6 +228,170 @@ enum Entry {
         detail: String,
         answer: Option<Answer>,
     },
+}
+
+/// Something the person put in a message's context with **Context**: what is selected on the
+/// board or in 3D — a piece, one of its outline points, a segment or internal line of it, or a
+/// seam. Named as the agent's tools name it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ContextPick {
+    Piece { piece: String },
+    Point { piece: String, point: usize },
+    Segment { piece: String, segment: String },
+    Seam { seam: String },
+}
+
+/// The most a message carries.
+const MAX_CONTEXT: usize = 12;
+
+/// What the selection holds, as picks: a seam, then a segment or internal line (its piece and
+/// the edge's name, as the board names it: "shoulder-right"), then a point; the pieces only
+/// when nothing finer is selected. At most [`MAX_CONTEXT`].
+fn context_picks(
+    pieces: &[String],
+    segment: Option<(&str, &str)>,
+    point: Option<&(String, usize)>,
+    seam: Option<&str>,
+) -> Vec<ContextPick> {
+    let mut picks = Vec::new();
+    if let Some(seam) = seam {
+        picks.push(ContextPick::Seam {
+            seam: seam.to_owned(),
+        });
+    }
+    if let Some((piece, edge)) = segment {
+        picks.push(ContextPick::Segment {
+            piece: piece.to_owned(),
+            segment: edge.to_owned(),
+        });
+    }
+    if let Some((piece, point)) = point {
+        picks.push(ContextPick::Point {
+            piece: piece.clone(),
+            point: *point,
+        });
+    }
+    if picks.is_empty() {
+        picks.extend(
+            pieces
+                .iter()
+                .cloned()
+                .map(|piece| ContextPick::Piece { piece }),
+        );
+    }
+    picks.truncate(MAX_CONTEXT);
+    picks
+}
+
+/// The pick as the chat shows it, in the window's language: "front", "front · point 7",
+/// "front · segment 3", "seam 2".
+fn context_label(lang: i18n::Language, pick: &ContextPick) -> String {
+    match pick {
+        ContextPick::Piece { piece } => piece.clone(),
+        ContextPick::Point { piece, point } => {
+            format!("{piece} · {} {point}", i18n::tr(lang, "point"))
+        }
+        ContextPick::Segment { piece, segment } => {
+            format!("{piece} · {} {segment}", i18n::tr(lang, "segment"))
+        }
+        ContextPick::Seam { seam } => format!("{} {seam}", i18n::tr(lang, "seam")),
+    }
+}
+
+/// The picks as the model is told them, numbered as the chat shows them (so the person can say
+/// "make 2 longer"): what each is, where it is, and what it is sewn to, from the same numbers
+/// the tools `piece_detail` and `scene_summary` give.
+fn context_note(
+    template: &fashioncraft::garment::GarmentTemplate,
+    picks: &[ContextPick],
+) -> String {
+    use fashioncraft::agent_ops::{describe_seams, piece_detail};
+    let seams = describe_seams(template, None);
+    let list = |v: &Value| {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    };
+    let lines: Vec<String> = picks
+        .iter()
+        .enumerate()
+        .map(|(k, pick)| {
+            let line = match pick {
+                ContextPick::Piece { piece } => format!("piece \"{piece}\""),
+                ContextPick::Point { piece, point } => {
+                    match piece_detail(template, piece).ok().and_then(|d| {
+                        d["points"].as_array().and_then(|a| a.get(*point)).cloned()
+                    }) {
+                        Some(p) => format!(
+                            "piece \"{piece}\", outline point {point} at ({}, {}) cm on the 2D board",
+                            p["x"], p["y"]
+                        ),
+                        None => format!("piece \"{piece}\", outline point {point}"),
+                    }
+                }
+                ContextPick::Segment { piece, segment } => {
+                    match piece_detail(template, piece) {
+                        Ok(detail) => {
+                            // An outline segment by the name the board gives it (or by its
+                            // number), or an internal line by its id.
+                            let segments = detail["segments"].as_array();
+                            let outline = segments
+                                .and_then(|a| a.iter().find(|e| e["id"] == *segment))
+                                .or_else(|| {
+                                    segment
+                                        .parse::<usize>()
+                                        .ok()
+                                        .and_then(|i| segments.and_then(|a| a.get(i)))
+                                });
+                            let line = detail["internal_lines"]
+                                .as_array()
+                                .and_then(|a| a.iter().find(|l| l["id"] == *segment));
+                            match (outline, line) {
+                                (Some(s), _) => format!(
+                                    "piece \"{piece}\", outline segment {segment} (from point {} to \
+                                     point {}), {} cm, facing {}, sewn to {}",
+                                    s["from_point"],
+                                    s["to_point"],
+                                    s["cm"],
+                                    s["faces"],
+                                    list(&s["seams"])
+                                ),
+                                (None, Some(l)) => format!(
+                                    "piece \"{piece}\", internal line \"{segment}\", {} cm, sewn to {}",
+                                    l["cm"],
+                                    list(&l["seams"])
+                                ),
+                                (None, None) => {
+                                    format!("piece \"{piece}\", segment \"{segment}\"")
+                                }
+                            }
+                        }
+                        Err(_) => format!("piece \"{piece}\", segment \"{segment}\""),
+                    }
+                }
+                ContextPick::Seam { seam } => match seams.iter().find(|s| s["id"] == *seam) {
+                    Some(s) => format!(
+                        "seam \"{seam}\" ({} sewn to {}), {} cm and {} cm",
+                        list(&s["a"]),
+                        list(&s["b"]),
+                        s["a_cm"],
+                        s["b_cm"]
+                    ),
+                    None => format!("seam \"{seam}\""),
+                },
+            };
+            format!("{}. {line}", k + 1)
+        })
+        .collect();
+    format!(
+        "the person put these in the message's context, numbered as the chat shows them: {}",
+        lines.join("; ")
+    )
 }
 
 /// What the person said to a step that asked first.
@@ -1348,6 +1517,65 @@ impl Atelier {
         self.assistant_send_queued(ctx);
     }
 
+    /// **Context**: what is selected becomes part of the next message — a seam, a segment or
+    /// internal line, a point, or the pieces when nothing finer is selected. Nothing selected
+    /// says so.
+    fn assistant_add_context(&mut self) {
+        let a = &self.authoring;
+        let picks = context_picks(
+            &self.selected_panels(),
+            a.edge
+                .as_ref()
+                .and_then(|e| e.edge.as_deref().map(|edge| (e.panel.as_str(), edge))),
+            a.anchor.as_ref(),
+            a.selection.seam.as_deref(),
+        );
+        if picks.is_empty() {
+            self.assistant.entries.push(Entry::Notice(
+                i18n::tr(
+                    self.prefs.language,
+                    "Select a piece, a point, a segment or a seam first, then Context.",
+                )
+                .into(),
+            ));
+            return;
+        }
+        for pick in picks {
+            if !self.assistant.context.contains(&pick) {
+                self.assistant.context.push(pick);
+            }
+        }
+        self.assistant.context.truncate(MAX_CONTEXT);
+    }
+
+    /// The chips of the next message's context, each with its ×; numbered as the model is told.
+    fn assistant_context_chips(&mut self, ui: &mut egui::Ui) {
+        let lang = self.prefs.language;
+        let mut remove = None;
+        egui::ScrollArea::horizontal()
+            .id_salt("assistant.context")
+            .max_height(CHIPS_HEIGHT)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(i18n::tr(lang, "Context"))
+                            .small()
+                            .weak(),
+                    );
+                    for (k, pick) in self.assistant.context.iter().enumerate() {
+                        let text = format!("{} · {}", k + 1, context_label(lang, pick));
+                        if piece_chip(ui, lang, &text).is_some_and(|x| x.clicked()) {
+                            remove = Some(k);
+                        }
+                    }
+                });
+            });
+        if let Some(k) = remove {
+            self.assistant.context.remove(k);
+        }
+    }
+
     /// The message written while the assistant worked goes now, once nothing runs; after a
     /// failure it goes back into the box instead, so it is not lost.
     fn assistant_send_queued(&mut self, ctx: &egui::Context) {
@@ -1388,6 +1616,7 @@ impl Atelier {
         self.assistant.pending_note = None;
         self.assistant.queued = None;
         self.assistant.log = None;
+        self.assistant.context.clear();
         self.acp_new_conversation();
     }
 
@@ -1755,11 +1984,30 @@ impl Atelier {
             ));
             self.assistant.sent.extend(attached.iter().cloned());
         }
-        if !about.is_empty() {
+        let context = std::mem::take(&mut self.assistant.context);
+        let context_labels: Vec<String> = context
+            .iter()
+            .map(|pick| context_label(self.prefs.language, pick))
+            .collect();
+        if !context.is_empty() {
+            let numbered: Vec<String> = context_labels
+                .iter()
+                .enumerate()
+                .map(|(k, label)| format!("{} · {label}", k + 1))
+                .collect();
+            self.assistant.entries.push(Entry::Context(numbered));
+        } else if !about.is_empty() {
             self.assistant.entries.push(Entry::About(
                 about.iter().map(|(_, name)| name.clone()).collect(),
             ));
         }
+        // The context comes after "about": with picks, the selected pieces are implied.
+        let about = if context.is_empty() {
+            about
+        } else {
+            Vec::new()
+        };
+        let context = (!context.is_empty()).then(|| context_note(&self.project.template, &context));
         let at = self.assistant.entries.len();
         let before = self.snapshot_document();
         self.assistant.restore_points.insert(at, before);
@@ -1773,6 +2021,7 @@ impl Atelier {
             // The model asked for; empty for the provider's or CLI's default.
             "model": self.assistant.last_model,
             "attached": attached.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
+            "context": context_labels,
             "scene_note": note,
         }));
         let about = (!about.is_empty()).then(|| {
@@ -1791,7 +2040,13 @@ impl Atelier {
         let note = opening
             .into_iter()
             .map(Some)
-            .chain([self.assistant.pending_note.take(), files_only, about, note])
+            .chain([
+                self.assistant.pending_note.take(),
+                files_only,
+                about,
+                note,
+                context,
+            ])
             .flatten()
             .reduce(|a, b| format!("{a}; {b}"));
         if let Some(note) = &note {
@@ -2496,6 +2751,11 @@ impl Atelier {
                     out.push_str(&format!("Attached: {}\n\n", names.join(", ")))
                 }
                 Entry::About(names) => out.push_str(&format!("About: {}\n\n", names.join(", "))),
+                Entry::Context(names) => out.push_str(&format!(
+                    "{} {}\n\n",
+                    i18n::tr(self.prefs.language, "Context"),
+                    names.join(", ")
+                )),
                 Entry::Model(t) => out.push_str(&format!("Assistant: {t}\n\n")),
                 Entry::Tool {
                     name,
@@ -3251,6 +3511,9 @@ impl Atelier {
                                     pieces.into_iter().map(|(id, _)| id).collect();
                             }
                         }
+                        if !busy && !self.assistant.context.is_empty() {
+                            self.assistant_context_chips(ui);
+                        }
                         if !self.assistant.pending.is_empty() {
                             self.assistant_chips(ui);
                         }
@@ -3321,6 +3584,20 @@ impl Atelier {
                                         atelier.assistant_attach_paths(paths);
                                     }
                                 });
+                            }
+                            // What is selected goes into the message's context: a piece, a
+                            // point, a segment or a seam, numbered for the model.
+                            let context = ui
+                                .add_enabled_ui(!busy, |ui| {
+                                    ghost_button(ui, super::icons::Icon::Points, tr("Context"))
+                                })
+                                .inner
+                                .on_hover_text(tr(
+                                    "Add what is selected to this message's context: a piece, a \
+                                     point, a segment or a seam",
+                                ));
+                            if context.clicked() {
+                                self.assistant_add_context();
                             }
                             // An agent reads pictures: the view as the window shows it goes with
                             // the next message.
@@ -3472,7 +3749,7 @@ impl Atelier {
                 .find(|&k| {
                     matches!(
                         entries[k],
-                        Entry::You(_) | Entry::Attached(_) | Entry::About(_)
+                        Entry::You(_) | Entry::Attached(_) | Entry::About(_) | Entry::Context(_)
                     )
                 })
                 .unwrap_or(entries.len());
@@ -3907,6 +4184,20 @@ impl Atelier {
                 });
             }
             // The files sent, at the right above the message: pictures as thumbnails.
+            Entry::Context(names) => {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            egui::RichText::new(i18n::tr(self.prefs.language, "Context"))
+                                .small()
+                                .weak(),
+                        );
+                        for name in names {
+                            ui.label(egui::RichText::new(format!("• {name}")).small());
+                        }
+                    });
+                });
+            }
             Entry::Attached(names) => {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -4932,7 +5223,7 @@ fn paste_asked(events: &[egui::Event], text_pasted: &mut bool, mac: bool) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::{gate_decision, tidy};
+    use super::{ContextPick, MAX_CONTEXT, context_note, context_picks, gate_decision, tidy};
     use serde_json::json;
 
     #[test]
@@ -4948,6 +5239,117 @@ mod tests {
                 "{mark} has no glyph"
             );
         }
+    }
+
+    #[test]
+    fn the_selection_becomes_picks_and_the_picks_a_note_for_the_model() {
+        // Nothing finer than pieces: the pieces.
+        let picks = context_picks(&["front".into(), "back".into()], None, None, None);
+        assert_eq!(
+            picks,
+            vec![
+                ContextPick::Piece {
+                    piece: "front".into()
+                },
+                ContextPick::Piece {
+                    piece: "back".into()
+                },
+            ]
+        );
+        // A point: its piece is implied, the other pieces are not added.
+        let picks = context_picks(&["front".into()], None, Some(&("front".into(), 7)), None);
+        assert_eq!(
+            picks,
+            vec![ContextPick::Point {
+                piece: "front".into(),
+                point: 7
+            }]
+        );
+        // A seam, a segment (its piece and the edge's name, as the board gives it) and a point
+        // together, in that order; never more than twelve.
+        let many: Vec<String> = (0..20).map(|i| format!("p{i}")).collect();
+        let picks = context_picks(
+            &many,
+            Some(("front", "shoulder-right")),
+            Some(&("front".into(), 2)),
+            Some("s1"),
+        );
+        assert_eq!(
+            picks,
+            vec![
+                ContextPick::Seam { seam: "s1".into() },
+                ContextPick::Segment {
+                    piece: "front".into(),
+                    segment: "shoulder-right".into(),
+                },
+                ContextPick::Point {
+                    piece: "front".into(),
+                    point: 2,
+                },
+            ]
+        );
+        assert_eq!(context_picks(&many, None, None, None).len(), MAX_CONTEXT);
+        // A garment to describe: a drafted t-shirt, with the names its edges really have.
+        let template = fashioncraft::garment::presets::tshirt(
+            &fashioncraft::garment::presets::TshirtMeasurements::default(),
+            1,
+        )
+        .unwrap();
+        let front = fashioncraft::agent_ops::piece_detail(&template, "front").unwrap();
+        let edge = front["segments"][0]["id"].as_str().unwrap().to_owned();
+        let picks = vec![
+            ContextPick::Piece {
+                piece: "front".into(),
+            },
+            ContextPick::Point {
+                piece: "front".into(),
+                point: 1,
+            },
+            ContextPick::Segment {
+                piece: "front".into(),
+                segment: edge.clone(),
+            },
+        ];
+        let note = context_note(&template, &picks);
+        assert!(
+            note.starts_with("the person put these in the message's context"),
+            "{note}"
+        );
+        assert!(note.contains(r#"1. piece "front""#), "{note}");
+        assert!(
+            note.contains(r#"2. piece "front", outline point 1 at ("#),
+            "{note}"
+        );
+        assert!(
+            note.contains(&format!(
+                r#"3. piece "front", outline segment {edge} (from point 0 to point 1), "#
+            )),
+            "{note}"
+        );
+        assert!(note.contains(" cm, facing "), "{note}");
+        // A seam by its id.
+        let seam = template.seams[0].id.clone();
+        let note = context_note(&template, &[ContextPick::Seam { seam: seam.clone() }]);
+        assert!(note.contains(&format!(r#"1. seam "{seam}" ("#)), "{note}");
+        // A piece that is not there: the short form, no panic.
+        let note = context_note(
+            &template,
+            &[
+                ContextPick::Point {
+                    piece: "nope".into(),
+                    point: 3,
+                },
+                ContextPick::Segment {
+                    piece: "nope".into(),
+                    segment: "x".into(),
+                },
+            ],
+        );
+        assert!(
+            note.contains(r#"1. piece "nope", outline point 3"#),
+            "{note}"
+        );
+        assert!(note.contains(r#"2. piece "nope", segment "x""#), "{note}");
     }
 
     #[test]
