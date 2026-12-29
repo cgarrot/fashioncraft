@@ -1,5 +1,11 @@
 # Repository handoff
 
+## Off-centre jacket opening (`feature/jacket-fidelity`)
+
+- The original live photo attempt used a centred zip, a decorative diagonal stripe and thick rib bands. `zip_neck_offset_cm` now moves both front boundaries, rescales neckline handles and matches the hood bases independently. The front-view sign is negative to image left. The sheet supports a marked midline and stop pair; search supports signed `zip_neck_offset`, including zero. `back_hem_ratio`, band depths and hood face reach are independent. See [the controls and example](jacket-fit.md). This is opt-in; no automatic registration, functional secondary pocket or two-way zip. Existing projects are not migrated.
+- `eadea6f`: build and formatting succeeded. CPU tests: 5 jacket cases, 3 search cases and 17 headless/benchmark cases passed. Node: 14 worksheet and Pi adapter tests passed. The earlier bounds regression is fixed; the four synthetic rest targets were reached at preview precision. This is not a visual score.
+- Isolated CPU trial: wrap `evals/jacket-fit/offset.json` as `spec` in a `fashioncraft.jacket-search/1` request with `targets_cm: {"hood_height":36}` and run `jacket_search --drape`. 22/22 closed, no reported penetration, but still moving (3.5 cm/s RMS), chest 21.91 kPa vs 1.5 kPa limit and local strain above limit. Candidate correctly rejected. The −3 cm input is a synthetic test, not a calibrated measurement of a private photo. Do not claim physical or visual acceptance.
+
 ## Jacket fidelity pilot (`feature/jacket-fidelity`)
 
 - See [measured jacket draft](jacket-fit.md), [evaluator](photo-fidelity-evaluator.md) and [acceptance plan](photo-pattern-fidelity-plan.md). `preview_pattern` drafts without installation in Atelier and headless; Pi can access it directly, the compact Assistant via `use_tool`. Numeric controls are opt-in. The experimental search never writes to the live scene.
