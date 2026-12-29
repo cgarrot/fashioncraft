@@ -27,6 +27,12 @@ fn metrics(preview: &Value) -> BTreeMap<&'static str, (f64, &'static str, f64)> 
             m.insert(key, (value, field, gain));
         }
     };
+    add(
+        "zip_neck_offset",
+        preview["zip_neck_offset_cm"].as_f64(),
+        "zip_neck_offset_cm",
+        1.,
+    );
     let right = &p["sleeve-right"];
     add(
         "sleeve_span",
@@ -107,12 +113,17 @@ fn run(r: Request, drape: bool) -> Result<Value, String> {
         || r.spec.kind != Kind::Jacket
         || r.spec.jacket_fit.is_none()
         || r.targets_cm.is_empty()
-        || r.targets_cm
-            .values()
-            .any(|v| !v.is_finite() || !(1.0..=250.).contains(v))
+        || r.targets_cm.iter().any(|(key, v)| {
+            !v.is_finite()
+                || if key == "zip_neck_offset" {
+                    !(-6.0..=6.).contains(v)
+                } else {
+                    !(1.0..=250.).contains(v)
+                }
+        })
     {
         return Err(
-            "Expected a v1 jacket search, jacket_fit and positive targets in cm (1..250)".into(),
+            "Expected a v1 jacket search, jacket_fit and lengths in cm (1..250) or signed zip_neck_offset (-6..6)".into(),
         );
     }
     let avatar = r.avatar.unwrap_or_else(default_avatar_path);
@@ -152,14 +163,16 @@ fn run(r: Request, drape: bool) -> Result<Value, String> {
                 .ok_or_else(|| format!("Set jacket_fit.{field} explicitly for target {k}"))?;
             let delta = target - actual;
             errors[k] = json!({"target_cm":target,"actual_cm":actual,"error_cm":-delta});
-            loss += (delta / target).abs();
+            // An offset can be zero. Normalize it by its supported one-sided range.
+            let error = delta.abs() / if k == "zip_neck_offset" { 6. } else { *target };
+            loss += error;
             let bounds = &schema[field];
             let next = (old + delta * gain).clamp(
                 bounds["minimum"].as_f64().unwrap(),
                 bounds["maximum"].as_f64().unwrap(),
             );
             if (next - old).abs() > 1e-6 && delta.abs() > 0.05 {
-                proposals.push(((delta / target).abs(), field, next));
+                proposals.push((error, field, next));
             }
         }
         loss /= r.targets_cm.len() as f64;
@@ -267,6 +280,20 @@ mod tests {
         assert!(loss(trace.last().unwrap()) < loss(&trace[0]));
         assert!(report["best_feasible_spec"].is_null() && report["visual_score"].is_null());
         assert_eq!(report["applied"], false);
+    }
+    #[test]
+    fn signed_zip_target_can_cross_the_midline_and_return_to_zero() {
+        let spec: Value =
+            serde_json::from_str(include_str!("../evals/jacket-fit/offset.json")).unwrap();
+        for target in [0., 2.5] {
+            let request=serde_json::from_value(json!({"schema":"fashioncraft.jacket-search/1","spec":spec,"targets_cm":{"zip_neck_offset":target}})).unwrap();
+            let result = run(request, false).unwrap();
+            assert_eq!(
+                result["closest_rest_spec"]["jacket_fit"]["zip_neck_offset_cm"], target,
+                "{result}"
+            );
+            assert_eq!(result["previews"][1]["mean_absolute_relative_error"], 0.);
+        }
     }
     #[test]
     fn no_partial_check_can_win() {

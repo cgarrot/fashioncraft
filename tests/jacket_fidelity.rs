@@ -133,6 +133,69 @@ fn reject_unsupported_or_unsafe_controls_instead_of_ignoring_them() {
     assert!(serde_json::from_value::<GarmentSpec>(v).is_err());
 }
 #[test]
+fn offset_zip_changes_both_panels_and_hood_not_just_the_tape() {
+    let body = Body::of_avatar(&avatar()).unwrap();
+    let mut v: Value =
+        serde_json::from_str(include_str!("../evals/jacket-fit/offset.json")).unwrap();
+    for dx in [-3., 3.] {
+        v["jacket_fit"]["zip_neck_offset_cm"] = json!(dx);
+        let spec: GarmentSpec = serde_json::from_value(v.clone()).unwrap();
+        let built = garment_spec::compile(&spec, &body, None).unwrap();
+        let report = built.pattern_preview(&spec).unwrap();
+        assert_eq!(report["zip_neck_offset_cm"], dx);
+        let panels = &report["panels"];
+        let edge = |piece: &str, name: &str| panels[piece]["edge_cm"][name].as_f64().unwrap();
+        for side in ["right", "left"] {
+            let front = format!("bodice-front-{side}");
+            let panel = built
+                .template
+                .panels
+                .iter()
+                .find(|p| p.id == front)
+                .unwrap()
+                .polygon
+                .as_ref()
+                .unwrap();
+            let path = panel.named_boundary("front-center").unwrap();
+            let a = path.first().unwrap();
+            let b = path.last().unwrap();
+            let actual = if a.y > b.y { b.x - a.x } else { a.x - b.x };
+            assert!((actual * 100. - dx).abs() < 1e-8);
+            let band = format!("hem-band-front-{side}");
+            assert!((edge(&band, "attach") - edge(&front, &format!("hem-{side}"))).abs() < 0.11);
+            assert_eq!(panels[&band]["anchor_span_cm"][1], 2.);
+            assert_eq!(panels[format!("cuff-{side}")]["anchor_span_cm"][1], 2.5);
+        }
+        assert!((edge("hood-left", "base") - edge("hood-right", "base")) * dx > 0.);
+        assert_eq!(edge("hood-left", "crown"), edge("hood-right", "crown"));
+        let back = edge("bodice-back", "hem-left") + edge("bodice-back", "hem-right");
+        assert!((edge("hem-band-back", "attach") / back - 0.86).abs() < 0.005);
+        for id in ["hood-left-base", "hood-right-base", "front-center"] {
+            let seam = report["seams"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["id"] == id)
+                .unwrap();
+            assert!(
+                seam["difference_cm"].as_f64().unwrap().abs() < 0.2,
+                "{seam}"
+            );
+        }
+    }
+    for fields in [
+        json!({"zip_neck_offset_cm":3}),
+        json!({"zip_closed":1,"zip_neck_offset_cm":7}),
+        json!({"hem_depth_cm":0}),
+        json!({"back_hem_ratio":0.4}),
+    ] {
+        v["jacket_fit"] = fields;
+        let spec: GarmentSpec = serde_json::from_value(v.clone()).unwrap();
+        assert!(garment_spec::compile(&spec, &body, None).is_err());
+    }
+}
+
+#[test]
 fn empty_controls_preserve_geometry_and_extra_drop_moves_both_cuffs() {
     let body = Body::of_avatar(&avatar()).unwrap();
     let draft = |v: Value| {

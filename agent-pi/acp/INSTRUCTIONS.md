@@ -43,7 +43,7 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
 
 ## Photo and pattern corrections
 
-- Compare the full front and back with each close-up. Identify the centre opening, its top and
+- Compare the full front and back with each close-up. Identify the main opening, its top and
   bottom stops, the hood/neck junction and any independent pocket slit. Trace each from one
   landmark to the next. A rotated close-up does not establish a horizontal pocket. Distinguish
   a fold from a seam and a partially open neck from a zip across the face. If unclear, leave
@@ -55,9 +55,20 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   measurement. Ask for a known length if an exact size is needed; otherwise report assumptions.
   Use `jacket_fit` instead of `silhouette`: chest_ease_cm is added to the full bust girth. For
   long raglan sleeves set upper_arm_cm, sleeve_extra_cm and forearm_bow_cm in the pattern, not by
-  moving the cuffs independently. Adjust hood_height_cm and hood_back_extra_cm together. Use
-  cuff_ratio below 1 only for knits. For a real centre zipper use front_opening zip and explicit
-  jacket_fit.zip_closed (1 closed): its tracks follow the seam; do not add decorative duplicates.
+  moving the cuffs independently. sleeve_extra_cm adds to the avatar's wrist-based length; start
+  near zero, not a large extension inferred from hanging sleeves. Check the actual cuff position.
+  Compare hood_height_cm, hood_back_extra_cm and hood_face_extra_cm. For thin gathered edges use
+  hem_depth_cm and cuff_depth_cm, not a wide default rib. For a flat front and gathered back use
+  hem_ratio 1 and a lower back_hem_ratio. Use cuff_ratio below 1 only for knits.
+- Never assume the main zip is centred. Compare its two ends against the garment midline in
+  the full, unmirrored front view. For an offset neck stop with a centred hem, specify
+  front_opening zip, jacket_fit.zip_closed (1 closed) and zip_neck_offset_cm (negative toward
+  image left, positive right). Check the SIGN and magnitude of the measured top-level
+  zip_neck_offset_cm in preview_pattern before building. The internal seam ID front-center
+  does not imply a straight vertical opening. Check both hood base lengths and the crown seam.
+  If the reference needs a side-seam zip, two sliders or a separate functional pocket slit,
+  state what the draft cannot reproduce instead of silently substituting a central zip or a
+  bright decorative stripe. Do not draw a substitute pocket zip without explicit approval.
   Keep each preview to one hypothesis, at most three previews. Fix ignored or infeasible fields
   before building. Never replace existing work without approval. Never report a match percentage
   from a preview or a single view; a flat reference and a worn view are not comparable masks.

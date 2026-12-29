@@ -27,6 +27,14 @@ test('scaled coordinates, recalibration, no inferred pocket or size',async()=>{
   assert.deepEqual(sheet().views.front.lines.flat_chest.points_px,[[20,200],[520,200]]);
   el('known').value='22';line('scale',100);assert.equal(sheet().targets_cm.flat_chest,55);
 });
+test('signed zip displacement follows the garment axis and rejects an off-centre hem',async()=>{
+  const {el,load,line,sheet}=fixture(); await load();el('known').value='10';line('scale',100);
+  function mark(id,a,b){el('tool').value=id;el('tool').onchange();for(const [clientX,clientY] of [a,b])el('board').onclick({clientX,clientY});}
+  mark('axis',[220,400],[220,100]);mark('zip',[220,400],[190,140]);assert.equal(sheet().targets_cm.zip_neck_offset,-3);
+  mark('zip',[220,400],[245,140]);assert.equal(sheet().targets_cm.zip_neck_offset,2.5);
+  mark('axis',[220,400],[40,160]);mark('zip',[220,400],[64,142]);assert.equal(sheet().targets_cm.zip_neck_offset,3);
+  mark('zip',[270,400],[64,142]);assert.equal(sheet().conflicts.length,1);assert.equal(sheet().targets_cm.zip_neck_offset,undefined);
+});
 test('each view has its own scale, conflicting observations cannot be used silently',async()=>{
   const {el,line,load,sheet}=fixture();await load();el('known').value='10';line('scale',100);line('flat_cuff',125);
   el('view').value='back';el('view').onchange();await load();assert.equal(sheet().views.back.cm_per_pixel,null);

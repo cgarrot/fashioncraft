@@ -17,11 +17,51 @@ pub struct JacketFit {
     pub cuff_ratio: Option<f64>,
     pub hem_ratio: Option<f64>,
     pub zip_closed: Option<f64>,
+    pub zip_neck_offset_cm: Option<f64>,
+    pub back_hem_ratio: Option<f64>,
+    pub hem_depth_cm: Option<f64>,
+    pub cuff_depth_cm: Option<f64>,
+    pub hood_face_extra_cm: Option<f64>,
 }
 
 impl JacketFit {
-    fn fields(self) -> [(&'static str, Option<f64>, f64, f64, &'static str); 10] {
+    fn fields(self) -> [(&'static str, Option<f64>, f64, f64, &'static str); 15] {
         [
+            (
+                "zip_neck_offset_cm",
+                self.zip_neck_offset_cm,
+                -6.,
+                6.,
+                "Signed shift at the neck from a centred hem, in front view: negative towards image left, positive right. Requires zip_closed and hood or no collar",
+            ),
+            (
+                "back_hem_ratio",
+                self.back_hem_ratio,
+                0.80,
+                1.,
+                "Back rib length divided by back attachment length; hem_ratio controls the front",
+            ),
+            (
+                "hem_depth_cm",
+                self.hem_depth_cm,
+                1.5,
+                7.,
+                "Finished depth of the rib hem band, cm",
+            ),
+            (
+                "cuff_depth_cm",
+                self.cuff_depth_cm,
+                2.,
+                8.,
+                "Requested rib cuff depth in cm, shortened if necessary to fit the arm",
+            ),
+            (
+                "hood_face_extra_cm",
+                self.hood_face_extra_cm,
+                0.,
+                5.,
+                "Forward extension of the hood face curve controls, cm, keeping the base and crown seams",
+            ),
             (
                 "chest_ease_cm",
                 self.chest_ease_cm,
@@ -114,6 +154,20 @@ impl JacketFit {
         if self.zip_closed.is_some() && spec.front_opening != Some(super::FrontOpening::Zip) {
             return Err("jacket_fit.zip_closed requires front_opening zip".into());
         }
+        if self.zip_neck_offset_cm.is_some()
+            && (self.zip_closed.is_none()
+                || !matches!(spec.collar, None | Some(Collar::None | Collar::Hood)))
+        {
+            return Err("zip_neck_offset_cm requires zip_closed with a hood or no collar".into());
+        }
+        if self.hood_face_extra_cm.is_some() && spec.collar != Some(Collar::Hood) {
+            return Err("hood_face_extra_cm requires collar hood".into());
+        }
+        if (self.hem_depth_cm.is_some() || self.back_hem_ratio.is_some())
+            && spec.hem_band != Some(HemBand::Rib)
+        {
+            return Err("hem_depth_cm and back_hem_ratio require hem_band rib".into());
+        }
         for (key, value, min, max, _) in self.fields() {
             if let Some(v) = value
                 && !(min..=max).contains(&v)
@@ -138,10 +192,10 @@ impl JacketFit {
         {
             return Err("jacket_fit hood controls require collar hood".into());
         }
-        if self.cuff_ratio.is_some()
+        if (self.cuff_ratio.is_some() || self.cuff_depth_cm.is_some())
             && (spec.cuffs != Some(Cuffs::Rib) || spec.straps == Straps::Sleeveless)
         {
-            return Err("jacket_fit.cuff_ratio requires sleeves and cuffs rib".into());
+            return Err("jacket_fit cuff controls require sleeves and cuffs rib".into());
         }
         if self.hem_ratio.is_some() && spec.hem_band != Some(HemBand::Rib) {
             return Err("jacket_fit.hem_ratio requires hem_band rib".into());
@@ -156,6 +210,7 @@ impl Compiled {
         use crate::agent_ops::cm;
         let mut panels = json!({});
         let mut flat_chest_cm = None;
+        let mut zip_neck_offset_cm = None;
         for panel in &self.template.panels {
             let polygon = panel
                 .polygon
@@ -172,6 +227,18 @@ impl Compiled {
                 if let (Some(a), Some(b)) = (underarm("side-left"), underarm("side-right")) {
                     flat_chest_cm = Some(cm((a - b).abs()));
                 }
+            }
+            if panel.id == "bodice-front-right"
+                && self.template.seam_zippers.contains_key("front-center")
+            {
+                let i = polygon
+                    .edges
+                    .iter()
+                    .position(|edge| edge == "front-center")
+                    .ok_or("Missing front zipper edge")?;
+                let a = polygon.points[i];
+                let b = polygon.points[(i + 1) % polygon.points.len()];
+                zip_neck_offset_cm = Some(cm(if a.y > b.y { b.x - a.x } else { a.x - b.x }));
             }
             let mut edges = json!({});
             let mut curves = Vec::new();
@@ -192,7 +259,7 @@ impl Compiled {
         }
         Ok(
             json!({"preview":true,"simulated":false,"fit_verified":false,"summary":self.summary,"notes":self.notes,
-            "requested":spec.jacket_fit,"flat_chest_cm":flat_chest_cm,"panels":panels,"seams":crate::agent_ops::describe_seams(&self.template,None),
+            "requested":spec.jacket_fit,"zip_neck_offset_cm":zip_neck_offset_cm,"flat_chest_cm":flat_chest_cm,"panels":panels,"seams":crate::agent_ops::describe_seams(&self.template,None),
             "visual_trim_count":self.template.trims.len()+crate::garment::trims::zipper_trims(&self.template).len()}),
         )
     }

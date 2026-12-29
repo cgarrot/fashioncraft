@@ -27,9 +27,22 @@ Ask Pi to call `preview_pattern` before `garment_spec`. Use the same `kind` and 
 
 Sleeve span, extra length and both bow controls require `sleeve_style: raglan` and `straps: long_sleeves`. A garment can satisfy these geometric constraints and still be infeasible on a body. Use the physical check separately.
 
+## Asymmetric opening and independent shapes
+
+`evals/jacket-fit/offset.json` is a synthetic spec for `preview_pattern`, **not** a search envelope or measured replica. Its functional zip runs from a centred shell hem to a neck stop 3 cm to image left. `front-center` remains the stable seam ID, not an assertion that the stop lies on the midline. Both front pattern pieces change, including their neckline handles. Each hood base follows its own neck chain; the two crown edges still match. No panel is shifted after simulation.
+
+| Additional field | Meaning |
+|---|---|
+| `zip_neck_offset_cm` | −6 to +6 cm, subject to at least 1.2 cm horizontal neck span on each side. Negative = image left in unmirrored front view (wearer's right). Requires `zip_closed`, zip front and hood or no collar. Preview returns the actual displacement in the top-level field of the same name. |
+| `hem_depth_cm`, `cuff_depth_cm` | Rib depth 1.5–7 cm and 2–8 cm respectively, subject to available sleeve length. |
+| `back_hem_ratio` | 0.80–1, overrides `hem_ratio` for the back only. Try front 1 and back 0.86 to gather only the back. |
+| `hood_face_extra_cm` | 0–5 cm forward displacement of the two face handles, not the crown or base. |
+
+On the calibrated, unmirrored front, mark the garment axis **from hem to neck**, then mark the main zip in the same direction. The worksheet projects the zip onto the axis perpendicular, correcting for image roll. It refuses to export when the bottom stop is more than 1 cm off the marked axis, the direction is reversed or the offset exceeds the supported range. This is a straight, one-slider opening on the torso, not a side seam, a zip through a separate band, a two-way zip or a functional internal pocket. Never substitute a decorative zip for an unsupported opening. Confirm the geometry and actual drape separately.
+
 ## Bounded search, outside the live project
 
-Copy `evals/jacket-fit/synthetic.json` outside the repository. Replace the targets with reviewed `targets_cm` from the sheet, set a sensible initial spec, and optionally pass an `avatar` OBJ path with its sidecar. Each target requires an explicit starting control. No session credentials or private assets are required for the synthetic case.
+Copy `evals/jacket-fit/synthetic.json` outside the repository. Replace the targets with reviewed `targets_cm` from the sheet, set a sensible initial spec, and optionally pass an `avatar` OBJ path with its sidecar. Each target requires an explicit starting control. `zip_neck_offset` requires explicit `zip_neck_offset_cm` and `zip_closed`. Unlike positive lengths, its signed error is normalized by 6 cm, including when targeting zero. No session credentials or private assets are required for the synthetic case.
 
 ```sh
 cargo run --locked -j 2 --example jacket_search -- evals/jacket-fit/synthetic.json

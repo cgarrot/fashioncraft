@@ -560,7 +560,7 @@ struct BandSpec {
 fn band_set(
     d: &mut Draft,
     bands: Vec<BandSpec>,
-    (ratio, depth): (f64, f64),
+    (ratio, depth, back_ratio): (f64, f64, Option<f64>),
     below: bool,
     out: f64,
     close: bool,
@@ -568,6 +568,11 @@ fn band_set(
 ) {
     let s_depth = depth;
     for b in &bands {
+        let ratio = if b.plane_of == "bodice-back" {
+            back_ratio.unwrap_or(ratio)
+        } else {
+            ratio
+        };
         let host_len = chain_length(d, &b.host);
         let len = ratio * host_len;
         let host = d.piece(&b.plane_of).clone();
@@ -925,7 +930,39 @@ pub(super) fn shell(
                 outline.push(seg(0., top + CLASP, "front-clasp"));
             }
             let start = outline[0].at;
-            let left = mirror_path(&outline, start);
+            let mut left = mirror_path(&outline, start);
+            if let Some(dx) = sh
+                .top
+                .jacket_fit
+                .and_then(|fit| fit.zip_neck_offset_cm)
+                .filter(|x| *x != 0.)
+            {
+                // Move both sides of the actual split, not a trim. Preserve the two
+                // outer neck endpoints and scale their handles about those endpoints.
+                let dx = dx / 100.;
+                let n = left.len();
+                if outline[0].name != "neck-right"
+                    || left[n - 1].name != "neck-left"
+                    || dx.abs() + 0.012 > outline[1].at.x
+                {
+                    return Err(
+                        "zip_neck_offset_cm leaves too little neckline; reduce the offset".into(),
+                    );
+                }
+                for (path, neck) in [(&mut outline, 0), (&mut left, n - 1)] {
+                    let end = if neck == 0 {
+                        path[1].at.x
+                    } else {
+                        path[neck].at.x
+                    };
+                    path[0].at.x = dx;
+                    if let Some(handles) = &mut path[neck].bend {
+                        for h in handles {
+                            h.x += dx * (1. - h.x / end);
+                        }
+                    }
+                }
+            }
             let z = match (wrapped(&outline, 0.005), wrapped(&left, -0.005)) {
                 (Some(r), Some(l)) => {
                     let (wrap, z) = if r.1 >= l.1 { r } else { l };
@@ -1075,11 +1112,12 @@ pub(super) fn finish_upper(
 ) -> Result<(), String> {
     let s = body.scale();
     let close = o.opening != FrontOpening::Open;
-    let cuff = (o.cuffs == Cuffs::Rib).then_some(RIB_CUFF.1 * s);
+    let fit = top.jacket_fit.unwrap_or_default();
+    let cuff =
+        (o.cuffs == Cuffs::Rib).then_some(fit.cuff_depth_cm.map_or(RIB_CUFF.1 * s, |v| v / 100.));
     // A rib gathers a knit's sleeve in. Cut from a woven (the ribs are the garment's own
     // fabric) a cuff 0.85 of the hem is smaller than the arm near the elbow (a leather bomber's
     // was 26 cm round an arm of 24 to 27) and cannot close round it: it is as long as the hem.
-    let fit = top.jacket_fit.unwrap_or_default();
     let cuff_ratio = fit
         .cuff_ratio
         .unwrap_or(if o.knit { RIB_CUFF.0 } else { 1. });
@@ -1250,7 +1288,7 @@ pub(super) fn finish_upper(
                         ends: ["minus", "centre"],
                     },
                 ],
-                (spec_band.0, spec_band.1 * s),
+                (spec_band.0, spec_band.1 * s, None),
                 false,
                 // Joined off the shoulder over set-in sleeves only; a raglan's band meets its
                 // sleeves' tops, not a shoulder seam, and starts in its host's surface.
@@ -1316,7 +1354,7 @@ pub(super) fn finish_upper(
                     ends: ["minus", "centre"],
                 },
             ],
-            (ratio, depth),
+            (ratio, depth, fit.back_hem_ratio),
             true,
             0.,
             close,
@@ -1787,10 +1825,13 @@ fn hood(
         plus.push(e.clone());
     }
     minus.extend(back_minus);
-    let l = chain_length(d, &plus).max(chain_length(d, &minus));
+    let plus_len = chain_length(d, &plus);
+    let minus_len = chain_length(d, &minus);
+    let l = plus_len.max(minus_len);
     let a = (0.30 * s).max(0.24 * body.shoulders + 0.12 * body.bust + 0.08);
     let a = fit.hood_height_cm.map_or(a, |v| v / 100.);
     let extra = fit.hood_back_extra_cm.unwrap_or_default() / 100.;
+    let face_extra = fit.hood_face_extra_cm.unwrap_or_default() / 100.;
     let k = 0.46 * l;
     // Hood-local: the base from F (front) to R (back), T at the top; drawn for the +x side
     // with R near the centre line and F outward.
@@ -1803,8 +1844,8 @@ fn hood(
         curved(
             f_pt,
             "face",
-            DVec2::new(x(-0.10 * l), -0.24 * a),
-            DVec2::new(x(0.12 * l), -0.98 * a),
+            DVec2::new(x(-0.10 * l - face_extra), -0.24 * a),
+            DVec2::new(x(0.12 * l - face_extra), -0.98 * a),
         ),
         curved(
             t_pt,
@@ -1853,10 +1894,26 @@ fn hood(
     }) + CLEARANCE;
     // Whether each panel's base runs from F to R.
     let mut f_to_r = Vec::new();
-    for (id, name, outline, sign) in [
-        ("hood-right", "hood right", right, 1.),
-        ("hood-left", "hood left", left, -1.),
+    for (id, name, mut outline, sign, neck_len) in [
+        ("hood-right", "hood right", right, 1., plus_len),
+        ("hood-left", "hood left", left, -1., minus_len),
     ] {
+        if fit.zip_neck_offset_cm.is_some_and(|x| x != 0.) {
+            // Adapt only the face end of each base. The crown must still sew 1:1.
+            let delta = sign * (neck_len - l);
+            let front = outline
+                .iter()
+                .position(|s| (s.at.x - sign * f_pt.x).abs() < 1e-9 && s.at.y == 0.)
+                .ok_or("Hood base endpoint missing")?;
+            outline[front].at.x += delta;
+            let face = outline
+                .iter()
+                .position(|s| s.name == "face")
+                .ok_or("Hood face missing")?;
+            if let Some(handles) = &mut outline[face].bend {
+                handles[usize::from(face != front)].x += delta;
+            }
+        }
         // Placed by its own placement, its outline in its frame's positive quarter.
         let lo = outline
             .iter()
@@ -1986,7 +2043,10 @@ fn jacket(
     };
     let band = match o.hem_band {
         HemBand::None => None,
-        HemBand::Rib => Some((fit.hem_ratio.unwrap_or(RIB_HEM.0), RIB_HEM.1 * s)),
+        HemBand::Rib => Some((
+            fit.hem_ratio.unwrap_or(RIB_HEM.0),
+            fit.hem_depth_cm.map_or(RIB_HEM.1 * s, |v| v / 100.),
+        )),
         HemBand::Waistband => Some((WAISTBAND.0, WAISTBAND.1 * s)),
     };
     let e = finished - band.map_or(0., |b| b.1 + BAND_GAP);
