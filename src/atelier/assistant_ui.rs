@@ -4597,9 +4597,11 @@ impl Atelier {
                     .inner_margin(egui::Margin::same(2))
                     .show(ui, |ui| {
                         let done = copied.is_some_and(|t| now - t < 1.5);
-                        if copied.is_some() {
+                        if done {
                             ui.ctx()
                                 .request_repaint_after(std::time::Duration::from_millis(1600));
+                        } else if copied.is_some() {
+                            ui.ctx().data_mut(|d| d.remove_temp::<f64>(id));
                         }
                         let tip = if done { "Copied" } else { "Copy" };
                         if super::icons::icon_only(

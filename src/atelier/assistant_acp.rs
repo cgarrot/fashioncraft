@@ -60,8 +60,10 @@ pub(super) struct AcpChat {
     opened: bool,
     /// When the adapter was started.
     started: Instant,
-    /// When the chat's connection file was last looked for.
+    /// When the chat's connection file was last looked for, and what was said of it: an error
+    /// that lasts is said once, and looked for again later (not every second).
     chat_checked: Instant,
+    chat_said: Option<String>,
     /// Since when the person asked to stop and the agent has not answered.
     stopping: Option<Instant>,
     /// What the agent told of itself with its last reply (`_meta`: for a Pi adapter, `pi.model`
@@ -375,6 +377,7 @@ impl Atelier {
             opened: false,
             started: Instant::now(),
             chat_checked: Instant::now(),
+            chat_said: None,
             stopping: None,
             meta: Value::Null,
             config: Vec::new(),
@@ -446,13 +449,28 @@ impl Atelier {
             .as_ref()
             .is_some_and(|acp| acp.chat_checked.elapsed() >= Duration::from_secs(1))
         {
-            if let Err(e) = self.agent.set_chat_endpoint(true, ctx) {
-                self.assistant.entries.push(Entry::Problem(format!(
-                    "FashionCraft could not open its connection for the agent: {e}"
-                )));
+            let said = self
+                .assistant
+                .acp
+                .as_ref()
+                .and_then(|acp| acp.chat_said.clone());
+            let mut again = Instant::now();
+            let mut to_say = None;
+            match self.agent.set_chat_endpoint(true, ctx) {
+                Ok(()) => {}
+                Err(e) => {
+                    let problem =
+                        format!("FashionCraft could not open its connection for the agent: {e}");
+                    if said.as_deref() != Some(problem.as_str()) {
+                        self.assistant.entries.push(Entry::Problem(problem.clone()));
+                    }
+                    to_say = Some(problem);
+                    again += Duration::from_secs(10);
+                }
             }
             if let Some(acp) = self.acp() {
-                acp.chat_checked = Instant::now();
+                acp.chat_checked = again;
+                acp.chat_said = to_say;
             }
         }
         enum After {
@@ -1520,6 +1538,7 @@ mod tests {
             opened: true,
             started: Instant::now(),
             chat_checked: Instant::now(),
+            chat_said: None,
             stopping: None,
             meta: json!({"pi": {"model": "zai/glm-5.4", "thinking": "high", "sessionId": "s"}}),
             config: Vec::new(),
