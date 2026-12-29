@@ -27,7 +27,7 @@ its header. **Connection** sets it up:
 | Gemini (Google) | The model name, as Google lists it | Google's OpenAI-compatible address | A Gemini API key, or `GEMINI_API_KEY` |
 | Gemini (Gemini CLI) | Leave blank for the Gemini CLI default, or enter a model | Detected on this computer | Your Gemini CLI login |
 | Antigravity (Google CLI) | Leave blank for the Antigravity default, or enter a model | Detected on this computer | Your Antigravity CLI (`agy`) login |
-| Pi (agent, ACP) | The agent's own model (nothing to type) | Detected on this computer | Your Pi login |
+| Pi (agent, ACP) | Pi · Model… in Connection or the chat header | Detected on this computer | Your Pi login |
 | Local model | The name your server shows, for example `ollama list` | `http://localhost:11434/v1` (Ollama); LM Studio uses `http://localhost:1234/v1` | None |
 
 Leave the address empty to use the one shown. Any service with OpenAI's chat-completions API works
@@ -86,10 +86,13 @@ Node 22 or newer and Pi (`npm install -g @earendil-works/pi-coding-agent`) with 
 signed in to; the settings page says what it found. FashionCraft's adapter ships with the app
 (`agent-pi/` beside the program in every package; a development run uses the repository's, or
 `FASHIONCRAFT_ACP_ADAPTER` names one). Pi runs with its own folder under
-FashionCraft's session folder: at the first message, FashionCraft copies your Pi's logins and
+FashionCraft's session folder: at first connection, FashionCraft copies your Pi's logins and
 default model into it, never its packages or extensions, and Pi runs there with FashionCraft's
-tools alone, so nothing of your Pi changes. The header's menus pick the model and the reasoning
-level among the ones your Pi offers; the header shows the one that answers. Its tools reach the
+tools alone, so nothing of your Pi changes. Before the first message, **Pi · Model…** starts
+an agent session without sending a prompt. Then click the current model in Connection or in
+the header. Search any combination of provider, model ID, display name and `vision` (Pi reports
+image input). The count shows matches / total. A listed model still needs a working login.
+The adapter remembers a confirmed choice. Its tools reach the
 window through the Assistant's own connection, so **Settings › AI agents** can stay off.
 Settings › Permissions apply to its steps as to the other connections': by default it asks before
 saving the project or writing a file, and the card offers Allow, Always in this project and No.
@@ -211,6 +214,13 @@ or a CLI error that says it can be retried, as Antigravity's `"retryable": true`
 twice, after 3 and 10 seconds, and the chat says so. If it still fails, the turn ends with what
 went wrong in plain words (no JSON) and the work so far stays: write "continue" to go on. A wrong
 key, a model name or a used-up limit is not sent again.
+
+**Pi photo corrections.** Start with full front and back views, then add close-ups. The Pi
+instructions distinguish a pocket slit from a centre opening and ask for matched lengths and
+curves before finishing. `piece_detail` reports cubic controls in cm and trim IDs, including
+zipper endpoints. A trim is visual; `zipper.closed` on a seam is its configured closure fraction,
+not the measured gap. Two OGC initial-intersection failures in one turn trigger a warning and
+steering message even if face numbers differ. This is guidance, not an automatic rollback or stop.
 
 **A garment from a photo or sketch.** The Assistant describes the visible silhouette, seams,
 neckline, length, fit and fabric, then uses `garment_spec` as its first drafting tool. It uses the

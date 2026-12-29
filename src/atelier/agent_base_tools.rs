@@ -1180,7 +1180,7 @@ impl Atelier {
     fn agent_pin(&mut self, args: &Value) -> Result<ToolResult, String> {
         self.ready()?;
         let action = args.get("action").and_then(Value::as_str).unwrap_or("");
-        let before = self.authoring.history.done().count();
+        let before = self.authoring.history.record_count();
         if action == "remove_all" {
             self.delete_all_pins();
         } else {
@@ -1215,7 +1215,7 @@ impl Atelier {
                 _ => return Err("action: add, remove, remove_all or move".into()),
             }
         }
-        if self.authoring.history.done().count() == before {
+        if self.authoring.history.record_count() == before {
             return Err(self.status.clone());
         }
         Ok(ToolResult::text(format!("{} (undoable)", self.status)))

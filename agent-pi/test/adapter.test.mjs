@@ -128,7 +128,7 @@ test("initialize and session/new honour the contract, flags, environment and sys
   assert.ok(!("meshAlias" in first.result._meta.pi));
   assert.deepEqual(first.result.configOptions.map((o) => o.id), ["model", "thinkingLevel"]);
   assert.equal(first.result.configOptions[0].currentValue, "fixture/model-one");
-  assert.ok(first.result.configOptions[0].options.some((o) => o.value === "fixture/other/model"));
+  assert.ok(first.result.configOptions[0].options.some((o) => o.value === "fixture/other/model" && o.name.endsWith(" · vision")));
   assert.ok(first.result.configOptions[1].options.some((o) => o.value === "high"));
 
   const args = readJson("record.args.json");
@@ -217,6 +217,12 @@ test("streamed text and tool cards follow the contract; loop breaker is a notice
   assert.ok(!notices[0]._meta.tool, "a notice card has no tool behind it");
   const commands = fs.readFileSync(`${record}.commands.jsonl`, "utf8").split("\n").filter(Boolean).map(JSON.parse);
   assert.ok(commands.some((c) => c.type === "steer" && /failed twice/.test(c.message || "")));
+
+  for (const count of [1, 2]) {
+    assert.equal((await prompt("intersection")).result.stopReason, "end_turn");
+    const warnings = updates.filter((u) => u.sessionUpdate === "tool_call" && u._meta?.notice && /OGC/.test(u.title));
+    assert.equal(warnings.length, count, "one intervention per turn despite different faces and a successful read");
+  }
 
   // A refused model change redacts the provider's secret and keeps the confirmed snapshot.
   const refused = await call("session/set_config_option", { sessionId, configId: "model", value: "fixture/refused" });

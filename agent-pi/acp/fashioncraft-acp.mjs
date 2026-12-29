@@ -382,7 +382,7 @@ function configOptions(s) {
   const models = s.models?.length ? s.models : (modelLabel(s.state?.model) ? [s.state.model] : []);
   return [
     { type: "select", id: "model", name: "Model", category: "model", currentValue: current,
-      options: models.map((m) => ({ value: modelLabel(m), name: `${m.provider} — ${m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}` })) },
+      options: models.map((m) => ({ value: modelLabel(m), name: `${m.provider} — ${m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}${m.input?.includes("image") ? " · vision" : ""}` })) },
     { type: "select", id: "thinkingLevel", name: "Reasoning", category: "thought_level",
       currentValue: s.state?.thinkingLevel || "", options: (s.levels || THINKING_LEVELS).map((v) => ({ value: v, name: v })) },
   ];
@@ -435,6 +435,7 @@ class PiSession {
     this.state = null;
     this.models = [];
     this.levels = THINKING_LEVELS;
+    this.intersections = 0;
     this.lastFailure = null;    // warn on the second consecutive identical failure
     this.sameFailures = 0;
     this.prompts = 0;           // prompts of FashionCraft's in flight: their own reply ends the message
@@ -596,6 +597,7 @@ class PiSession {
       case "agent_settled":
         for (const id of this.calls.keys()) missingResult(this.id, id);
         this.calls.clear();
+        this.intersections = 0;
         this.sameFailures = 0;
         this.outcome = turnOutcome();
         if (this.prompts === 0 && (ev.type === "agent_settled" || this.peerActive)) {
@@ -609,6 +611,17 @@ class PiSession {
 
   /** Compare full inputs, not the truncated card title. Warn once per consecutive sequence. */
   noteFailure(ev, text) {
+    // Changing the point or mirroring the edit changes both the arguments and the face IDs.
+    // Count this family across intervening reads, once per turn, not as identical retries.
+    if (ev.toolName?.startsWith("mcp__fashioncraft__") && /OGC initial intersection/i.test(text)) {
+      this.sameFailures = 0;
+      if (++this.intersections === 2) {
+        const said = "Repeated OGC initial intersections. Stop pin/grab retries. Inspect placement and report the blocked change; ask before resetting or removing pins.";
+        this.rpc("steer", { message: said });
+        cardNotice(this.id, `loop-ogc-${Date.now().toString(36)}`, said);
+      }
+      return;
+    }
     const args = this.calls.get(ev.toolCallId) || DIGEST(JSON.stringify(ev.args ?? {}));
     const key = `${ev.toolName} ${args} ${DIGEST(text)}`;
     if (key === this.lastFailure) this.sameFailures += 1;

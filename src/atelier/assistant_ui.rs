@@ -2474,25 +2474,11 @@ impl Atelier {
                 )
                 .on_hover_text(found);
             });
-            let (model, thinking, dir) = match &self.assistant.acp {
-                Some(acp) => (
-                    acp.model().map(str::to_owned),
-                    acp.thinking().map(str::to_owned),
-                    Some(acp.dir().display().to_string()),
-                ),
-                None => (None, None, None),
-            };
-            if let Some(model) = model {
-                settings_row(ui, tr("Model"), |ui| {
-                    ui.label(egui::RichText::new(model).size(12.5));
-                });
-                if let Some(thinking) = thinking {
-                    settings_row(ui, tr("Reasoning"), |ui| {
-                        ui.label(egui::RichText::new(thinking).size(12.5));
-                    });
-                }
-            }
-            if let Some(dir) = dir {
+            settings_row(ui, tr("Model"), |ui| {
+                ui.horizontal_wrapped(|ui| self.acp_menus(ui, "settings"));
+            });
+            if let Some(acp) = &self.assistant.acp {
+                let dir = acp.dir().display().to_string();
                 settings_row(ui, tr("Pi's folder"), |ui| {
                     ui.add(egui::Label::new(egui::RichText::new(dir).size(12.).weak()).wrap());
                 });

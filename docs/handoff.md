@@ -1,5 +1,38 @@
 # Repository handoff
 
+## Pi catalogue and photo corrections (`feature/photo-workflow`)
+
+- **Symptoms:** the settings page showed the connected model as a label. A new unsaved
+  conversation offered no way to choose before sending. The Model button now starts a session
+  on demand (no prompt); Connection and the header use the same searchable ACP selector.
+  Options keep provider-qualified IDs, including nested slashes. `vision` reflects Pi's image
+  input metadata, not a provider availability or quality test. No new login or credential sync.
+- **Construction:** `agent-pi/acp/INSTRUCTIONS.md` asks for a full-view/close-up comparison,
+  matching lengths and curve orientation, then closures and trim. `piece_detail` adds trim IDs,
+  zipper endpoints and width in cm, a trim lock flag and cubic controls; `describe_seams` reports
+  the functional zipper separately (fraction closed and width in metres). None of these edits
+  changes the solver, draft geometry or document format. The adapter steers once per turn on
+  a second OGC initial intersection, even for different face IDs; the model can ignore steering.
+  Pin commands and the command/placement rollback guards compare history records rather than
+  stack depth, which saturates at 32 entries.
+- **Measured:** the two local Pi RPC catalogues had identical provider/ID sets (674 entries,
+  16 providers, 536 advertised image input; not a fixed inventory). Switching provider and a
+  nested model ID worked with the real Pi executable and offline fixture models, without a
+  prompt. `PI_OFFLINE=1 FASHIONCRAFT_TEST_PI=1 node --test --test-concurrency=1 agent-pi/test/*.test.mjs`
+  passed 20 tests after replacing the bridge probe's fixed startup delay with a bounded wait
+  for tool registration. No new end-to-end photo generation or visual fit score was measured.
+- **Manual regression:** with a new unsaved project, select Pi, connect from Model, search a
+  provider plus `vision`, choose a different model and verify its confirmation before sending.
+  For a raglan jacket compare front/back photos and a cropped open zip. Ask for closure curves
+  only. Check both mates and free face edges, no invented pocket orientation, no duplicate
+  tracks, no global pin clearing. Compare the check view, pressure and sleeve reach with the
+  baseline. Do not equate completed seams with a successful fit.
+- **References:** Dan Dedekind's [jacket](https://www.youtube.com/watch?v=OW1EFmx2QBY&t=88s)
+  (armholes and measured neckline), [hoodie](https://www.youtube.com/watch?v=RNtH0vbsLds&t=30s)
+  (symmetry and sewing direction) and [one-piece hood](https://www.youtube.com/watch?v=oEhxUDErVs4)
+  (sleeve/armhole matching and finishing). Workflow observations only, not imported assets or
+  CLO-specific parameter values.
+
 ## The chat's copy buttons, folded reasoning, scroll during a selection, menus while it works; the chat's connection file comes back (`feature/assistant-chat-ux`) — 28 December 2026
 
 - **What changed (panel, `src/atelier/assistant_ui.rs`, `assistant_acp.rs`):** each message

@@ -813,7 +813,7 @@ impl Atelier {
                 target.label()
             ));
         }
-        let before = self.authoring.history.done().count();
+        let before = self.authoring.history.record_count();
         let clear_before = self.blocker().is_none();
         if descriptor.id == commands::CommandId::ResetSimulation {
             match super::agent_base_tools::preflight_reset_project(
@@ -841,7 +841,7 @@ impl Atelier {
         }
         let sigs_before = self.snapshot_panel_signatures();
         self.dispatch_command(descriptor.id, ctx)?;
-        let undoable = self.authoring.history.done().count() > before;
+        let undoable = self.authoring.history.record_count() > before;
         let touched = self.changed_panels_since(&sigs_before);
         let mut note: Option<String> = None;
         match descriptor.id {
@@ -950,9 +950,9 @@ impl Atelier {
             .map(|c| c / 100.);
         let wrap = args.get("wrap").and_then(Value::as_bool);
         let clear_before = self.blocker().is_none();
-        let before = self.authoring.history.done().count();
+        let before = self.authoring.history.record_count();
         let done = self.agent_place(&piece, anchor, clearance, wrap)?;
-        let undoable = self.authoring.history.done().count() > before;
+        let undoable = self.authoring.history.record_count() > before;
         self.guard_change_for(clear_before, undoable, std::slice::from_ref(&piece))?;
         Ok(ToolResult::text(done))
     }

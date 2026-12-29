@@ -38,7 +38,7 @@ function newSessionFile(id, where) {
 sessionFile = newSessionFile(sessionId, cwd);
 const models = [
   model,
-  { provider: "fixture", id: "other/model", name: "Other" },
+  { provider: "fixture", id: "other/model", name: "Other", input: ["text", "image"] },
   { provider: "fixture", id: "refused", name: "Refused" },
   { provider: "fixture", id: "peer-mentioned", name: "Peer mentioned" },
   { provider: "fixture", id: "peer-exit", name: "Peer exit" },
@@ -120,6 +120,15 @@ function handle(r) {
       if (message === "login-fail") {
         emit({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: "authentication required for provider (bearer fixture-private-token)" } });
         return emit({ type: "agent_settled", aborted: false });
+      }
+      if (message === "intersection") {
+        for (const x of [1, 2, 3, 4]) {
+          const toolName = x === 2 ? "mcp__fashioncraft__piece_detail" : "mcp__fashioncraft__pin";
+          const toolCallId = `move-${x}`;
+          emit({ type: "tool_execution_start", toolName, toolCallId, args: { x } });
+          emit({ type: "tool_execution_end", toolName, toolCallId, isError: x !== 2, result: { content: [{ type: "text", text: x === 2 ? "ok" : `OGC initial intersection between faces ${x} and 5` }] } });
+        }
+        return finishTurn();
       }
       if (message === "loop") {
         for (const x of [1, 2, 2, 2]) {

@@ -160,6 +160,15 @@ impl AcpChat {
     }
 }
 
+/// Match provider, display name and native id independently, in any order.
+fn model_matches(value: &str, name: &str, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let label = format!("{value} {name}").to_lowercase();
+    query.split_whitespace().all(|word| label.contains(word))
+}
+
 /// The message as the agent takes it: its text (attached files are described in it, as for the
 /// other providers) and its pictures as image blocks.
 fn prompt_parts(text: &str, attachments: &[Attachment]) -> (String, Vec<Image>) {
@@ -1148,16 +1157,31 @@ impl Atelier {
     /// before it is connected). `place` tells the header's from the ones beside the message box.
     pub(super) fn acp_menus(&mut self, ui: &mut egui::Ui, place: &str) {
         let Some(acp) = self.assistant.acp.as_ref() else {
-            ui.label(
-                egui::RichText::new(i18n::tr(self.prefs.language, "its own model"))
-                    .size(12.)
-                    .weak(),
-            );
+            // Explicit opt-in before a first message, including unsaved projects. Do not
+            // start Pi just because the user opened the settings page.
+            if ui
+                .button(format!("Pi · {}…", i18n::tr(self.prefs.language, "Model")))
+                .clicked()
+            {
+                let opening = self.assistant_opening_notes(true);
+                let at = self.assistant.entries.len();
+                self.acp_start(ui.ctx(), &opening, at, false);
+            }
+            if place == "settings"
+                && let Some(Entry::Problem(message)) = self.assistant.entries.last()
+            {
+                ui.colored_label(ui.visuals().error_fg_color, message);
+            }
             return;
         };
+        if !acp.list_only && !acp.replay_done && acp.config.is_empty() {
+            ui.spinner();
+            return;
+        }
         let lang = self.prefs.language;
         let (models, model) = acp.choices("model");
         let (levels, level) = acp.choices("thinkingLevel");
+        let level = level.or_else(|| acp.thinking().map(str::to_owned));
         let mut picked = None;
         let own = i18n::tr(lang, "its own model");
         if models.is_empty() {
@@ -1174,8 +1198,13 @@ impl Atelier {
             let search_id = egui::Id::new(("acp.model.search", place));
             egui::ComboBox::from_id_salt(("acp.model", place))
                 .selected_text(shown)
+                .width(if place == "settings" { 190. } else { 110. })
+                .height(290.)
+                .truncate()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show_ui(ui, |ui| {
-                    // Every provider's models, as many as the person's Pi has: a search narrows.
+                    ui.set_width((ui.ctx().content_rect().width() - 36.).clamp(150., 420.));
+                    // Keep the search visible even hundreds of rows down the catalogue.
                     let mut search =
                         ui.data(|data| data.get_temp::<String>(search_id).unwrap_or_default());
                     ui.add(
@@ -1185,21 +1214,42 @@ impl Atelier {
                     );
                     ui.data_mut(|data| data.insert_temp(search_id, search.clone()));
                     let needle = search.trim().to_lowercase();
-                    for (value, name) in &models {
-                        if !needle.is_empty()
-                            && !name.to_lowercase().contains(&needle)
-                            && !value.to_lowercase().contains(&needle)
-                        {
-                            continue;
-                        }
-                        if ui
-                            .selectable_label(model.as_deref() == Some(value.as_str()), name)
-                            .clicked()
-                        {
-                            picked = Some(("model", value.clone()));
-                        }
-                    }
-                });
+                    let filtered: Vec<_> = models
+                        .iter()
+                        .filter(|(id, name)| model_matches(id, name, &needle))
+                        .collect();
+                    ui.weak(format!("{} / {}", filtered.len(), models.len()));
+                    let height = ui.spacing().interact_size.y.max(
+                        ui.text_style_height(&egui::TextStyle::Button)
+                            + 2. * ui.spacing().button_padding.y,
+                    );
+                    egui::ScrollArea::vertical()
+                        .max_height(190.)
+                        .id_salt((place, &needle))
+                        .show_rows(ui, height, filtered.len(), |ui, rows| {
+                            for row in rows {
+                                let (value, name) = filtered[row];
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width(), height],
+                                        egui::Button::selectable(
+                                            model.as_deref() == Some(value.as_str()),
+                                            name,
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(value)
+                                    .clicked()
+                                {
+                                    picked = Some(("model", value.clone()));
+                                    ui.data_mut(|d| d.remove_temp::<String>(search_id));
+                                    ui.close();
+                                }
+                            }
+                        });
+                })
+                .response
+                .on_hover_text(model.as_deref().unwrap_or_default());
         }
         // The header of a narrow panel has no room for the level: it is under the message box.
         let narrow = place == "header" && ui.max_rect().width() < 420.;
@@ -1522,6 +1572,21 @@ mod tests {
         }
         command.env_remove("FASHIONCRAFT_DATA_DIR");
         assert_eq!(env(&command, "FASHIONCRAFT_DATA_DIR"), None);
+    }
+
+    #[test]
+    fn catalogue_search_combines_provider_and_model_words() {
+        assert!(model_matches(
+            "provider/other/model",
+            "Other Model",
+            "model provider"
+        ));
+        assert!(!model_matches(
+            "provider/other/model",
+            "Other Model",
+            "model missing"
+        ));
+        assert!(model_matches("a/b", "B", ""));
     }
 
     #[test]

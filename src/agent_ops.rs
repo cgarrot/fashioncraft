@@ -396,6 +396,10 @@ pub fn describe_seams(template: &GarmentTemplate, live: Option<&Live>) -> Vec<Va
                 "reversed": s.reverse_b,
                 "active": !template.inactive_seams.contains(&s.id),
             });
+            if let Some(zipper) = template.seam_zippers.get(&s.id) {
+                // The requested closure fraction is not the measured drape gap.
+                seam["zipper"] = json!(zipper);
+            }
             let shared_with: Vec<&str> = template
                 .seams
                 .iter()
@@ -533,7 +537,34 @@ pub fn warnings(template: &GarmentTemplate, live: Option<&Live>) -> Vec<String> 
 pub fn piece_detail(template: &GarmentTemplate, key: &str) -> Result<Value, String> {
     let p = find_piece(template, key)?;
     let size = piece_size(p);
+    use crate::garment::trims::TrimKind;
+    let trims: Vec<_> = template
+        .trims
+        .iter()
+        .filter(|t| t.panel_id == p.id)
+        .map(|t| {
+            // Do not serialize an attached object's mesh into the model context.
+            let kind = match &t.kind {
+                TrimKind::Button { .. } => "button",
+                TrimKind::Buttonhole { .. } => "buttonhole",
+                TrimKind::Zipper { .. } => "zipper",
+                TrimKind::Topstitch { .. } => "topstitch",
+                TrimKind::Piping { .. } => "piping",
+                TrimKind::Fray { .. } => "fray",
+                TrimKind::Object { .. } => "object",
+            };
+            let mut info = json!({"id": t.id, "kind": kind});
+            if let TrimKind::Zipper { path_m, width_m } = &t.kind {
+                info["width_cm"] = json!(cm(*width_m));
+                info["ends_cm"] =
+                    json!([path_m.first(), path_m.last()].map(|q| q.map(|q| [cm(q.x), cm(q.y)])));
+            }
+            info
+        })
+        .collect();
     let mut detail = json!({
+        "trims": trims,
+        "contour_locked_by_trims": !trims.is_empty(),
         "id": p.id,
         "name": p.name,
         "fabric": p.fabric,
@@ -579,6 +610,7 @@ pub fn piece_detail(template: &GarmentTemplate, key: &str) -> Result<Value, Stri
                 "cm": cm(length),
                 "faces": facing(polygon, i),
                 "curved": polygon.curves.contains_key(e),
+                "controls_cm": polygon.curves.get(e).map(|controls| controls.map(|q| [cm(q.x), cm(q.y)])),
                 "target_cm": polygon.target_lengths.get(e).map(|t| cm(*t)),
                 "seam_allowance_cm": polygon.seam_allowances.get(e).map(|w| cm(*w)),
                 "notches_at_cm": notches,
@@ -1529,6 +1561,56 @@ mod tests {
             .find(|s| s["id"] == "shoulder-right")
             .unwrap();
         assert!(!shoulder["seams"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn pin_records_are_detectable_even_when_undo_depth_stops_growing() {
+        let t = shirt();
+        let mut history = authoring::History::default();
+        for _ in 0..authoring::HISTORY_STEPS {
+            history.record(t.clone());
+        }
+        for name in ["Pin", "Unpin", "Move pins"] {
+            let before = history.record_count();
+            history.record_named(t.clone(), name);
+            assert_ne!(before, history.record_count());
+            assert_eq!(history.done().count(), authoring::HISTORY_STEPS);
+            assert_eq!(history.done().last(), Some(name));
+        }
+    }
+
+    #[test]
+    fn drawn_zip_and_functional_closure_are_distinct() {
+        use crate::garment::trims::{Trim, TrimKind};
+        let mut t = shirt();
+        t.trims.push(Trim {
+            id: "trim_42".into(),
+            panel_id: "front".into(),
+            kind: TrimKind::Zipper {
+                path_m: vec![DVec2::new(0.1, 0.1), DVec2::new(0.1, 0.25)],
+                width_m: 0.01,
+            },
+        });
+        let d = piece_detail(&t, "front").unwrap();
+        assert_eq!(d["trims"][0]["id"], "trim_42");
+        assert_eq!(
+            d["trims"][0]["ends_cm"],
+            json!([[10.0, 10.0], [10.0, 25.0]])
+        );
+        assert_eq!(d["contour_locked_by_trims"], true);
+        assert_eq!(
+            piece_detail(&t, "back").unwrap()["contour_locked_by_trims"],
+            false
+        );
+        assert!(describe_seams(&t, None)[0].get("zipper").is_none());
+        t.seam_zippers.insert(
+            t.seams[0].id.clone(),
+            crate::garment::template::SeamZipper {
+                closed: 0.4,
+                width_m: 0.01,
+            },
+        );
+        assert_eq!(describe_seams(&t, None)[0]["zipper"]["closed"], 0.4);
     }
 
     #[test]
