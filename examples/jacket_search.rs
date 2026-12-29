@@ -120,14 +120,21 @@ fn run(r: Request, drape: bool) -> Result<Value, String> {
     let mut spec = serde_json::to_value(&r.spec).map_err(|e| e.to_string())?;
     let mut trace = Vec::new();
     let mut candidates = Vec::new();
+    let mut alternatives = Vec::new();
+    let mut tried = Vec::new();
     let mut best = f64::INFINITY;
     let mut stalled = 0;
     let schema = garment_spec_schema();
     for _ in 0..12 {
+        tried.push(spec.clone());
         let result = session.call_tool("preview_pattern", &spec);
         let Ok(preview) = serde_json::from_str::<Value>(&result.joined_text()) else {
             trace.push(json!({"error":result.joined_text(),"fit":spec["jacket_fit"]}));
-            break;
+            let Some(other) = alternatives.pop() else {
+                break;
+            };
+            spec = other;
+            continue;
         };
         if preview["preview"] != true {
             return Err("No preview returned".into());
@@ -168,11 +175,16 @@ fn run(r: Request, drape: bool) -> Result<Value, String> {
             break;
         }
         proposals.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let Some(next) = proposals.into_iter().find_map(|(_, field, value)| {
-            let mut next = spec.clone();
-            next["jacket_fit"][field] = json!(value);
-            (!candidates.iter().any(|(_, v)| v == &next)).then_some(next)
-        }) else {
+        alternatives = proposals
+            .into_iter()
+            .rev()
+            .filter_map(|(_, field, value)| {
+                let mut next = spec.clone();
+                next["jacket_fit"][field] = json!(value);
+                (!tried.contains(&next)).then_some(next)
+            })
+            .collect();
+        let Some(next) = alternatives.pop() else {
             break;
         };
         spec = next;
@@ -244,6 +256,18 @@ fn main() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn synthetic_search_improves_dimensions_without_claiming_a_fit() {
+        let req = serde_json::from_str(include_str!("../evals/jacket-fit/synthetic.json")).unwrap();
+        let report = run(req, false).unwrap();
+        let trace = report["previews"].as_array().unwrap();
+        assert!((2..=12).contains(&trace.len()));
+        assert!(trace.iter().all(|v| v.get("error").is_none()), "{trace:?}");
+        let loss = |v: &Value| v["mean_absolute_relative_error"].as_f64().unwrap();
+        assert!(loss(trace.last().unwrap()) < loss(&trace[0]));
+        assert!(report["best_feasible_spec"].is_null() && report["visual_score"].is_null());
+        assert_eq!(report["applied"], false);
+    }
     #[test]
     fn no_partial_check_can_win() {
         let mut v = json!({"ok":true,"simulated":true,"pressure_measured":true,"seams":{"open":[],"total":22},"problems":[],"inside_body":[],"pressure_over_limit":[],"strain_over_limit":[]});

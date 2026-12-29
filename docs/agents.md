@@ -223,7 +223,7 @@ not the measured gap. Two OGC initial-intersection failures in one turn trigger 
 steering message even if face numbers differ. This is guidance, not an automatic rollback or stop.
 
 **A garment from a photo or sketch.** The Assistant describes the visible silhouette, seams,
-neckline, length, fit and fabric, then uses `garment_spec` as its first drafting tool. It uses the
+neckline, length, fit and fabric. For jackets, preview the draft with `preview_pattern` and inspect the measurements before using `garment_spec` to build it. It uses the
 kind and cut options in the tool's schema, including bodysuits, leotards and declarative
 `style_cuts` where supported. After the tool drafts, sews and simulates the garment, the Assistant
 inspects it with one `screenshot` from the reference angle. It makes at most one spec rebuild or
@@ -453,6 +453,7 @@ answers have the window's shapes, because the tools reuse `agent_ops`, `agent_ch
 | Tool | What it does |
 |---|---|
 | `draft_garment` | A base drafted from the avatar's measurements (or the defaults), with overrides in cm (the necklines drop 6.5 cm in front and 2 cm at the back): `tshirt` (kimono sleeves), `shirt` (front, back and two set-in sleeves wrapped around the arms, each cap half eased into the armhole it faces), `dress` (sleeveless A-line), `skirt`, `trousers`. `mode` `add` (the default) wears it over the garment there, which keeps its pieces and drape: it must be draped first; the new garment keeps its arrangement around the avatar, goes on an outer layer, moves up to 8 cm out where it would start inside or within 3 mm of the other cloth (a piece wrapped round the torso or neck by widening its wrap about the same axis; sleeves wrapped round an arm stay), lays out on the 2D board in a column of its own to the right of the pieces there, and its pieces are named after it ("t-shirt front"), in one undo step. `replace` drafts it instead of everything there. It warns when a piece starts touching the body. Each base is cut from a fitting fabric (a t-shirt in jersey, the others in light woven cotton), its own even when added over a garment of the same preset, and the reply names it. |
+| `preview_pattern` | Read-only draft using the same spec fields without `mode`. Reports material spans, edge lengths, curves, notes and seam differences, not a drape or a match score. For raglan controls, measurement worksheet and CPU search see [Measured jacket draft](jacket-fit.md). |
 | `garment_spec` | Builds a whole garment from a description. The model reads the visible or requested features and fills the [spec](garment-spec.md). FashionCraft drafts every piece from the avatar's measurements, sews and places them, then simulates until the cloth comes to rest or 30 s elapse. It reports what it `built`, the seams and the check, as `simulate` does. `mode` works as in `draft_garment`. After inspecting the result, the model makes at most one spec rebuild or two or three small seam or length adjustments. |
 | `create_piece` | A new piece from a rectangle or an outline of points, named. |
 | `move_points` | Moves outline points by an offset in cm. With `pieces` instead of `piece` it moves the same points of several pieces in one step (a front and a back), so the seams between them stay equal: moving one side of a sewn segment alone is refused, and the error says to do this. |

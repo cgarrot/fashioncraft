@@ -1635,6 +1635,11 @@ fn raglan_sleeves(
     .into_iter()
     .map(|(p, name)| seg(p.x + shift.x, p.y, name))
     .collect();
+    // Reconstructing width as nf + nb + q + q can overshoot by one ulp.
+    // Its mirror would then start at a negative material x, outside the panel.
+    if right[3].at.x > width {
+        right[3].at.x = width;
+    }
     if let Some(bow) = fit.raglan_bow_cm {
         bow_raglan(&mut right, "raglan-front", -bow)?;
         bow_raglan(&mut right, "raglan-back", -bow)?;

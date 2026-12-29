@@ -1,5 +1,12 @@
 # Repository handoff
 
+## Jacket fidelity pilot (`feature/jacket-fidelity`)
+
+- See [measured jacket draft](jacket-fit.md), [evaluator](photo-fidelity-evaluator.md) and [acceptance plan](photo-pattern-fidelity-plan.md). `preview_pattern` drafts without installation in Atelier and headless; Pi can access it directly, the compact Assistant via `use_tool`. Numeric controls are opt-in. The experimental search never writes to the live scene.
+- Evidence: 17 headless/legacy photo benchmark tests passed. Adapter and local worksheet: 13 Node tests passed. Independent module run: 25 evaluator tests passed. The evaluator consumes annotations and a physical evidence manifest, not raw photographs or a live solver. Its identity and negative controls are synthetic.
+- Initial synthetic search reduced mean relative error on four rest dimensions from 10.98% to 1.73% before the fifth preview failed panel bounds. A mirrored raglan corner could acquire a negative x by floating-point roundoff. Bound the original corner before reflection; do not loosen validation. The search now retains alternate proposals. Recheck `cargo test --locked -j 2 --test jacket_fidelity --example jacket_search -- --test-threads=2` after changes.
+- Not a validated photo match. Still missing automatic image registration, comparable sewn-flat capture, calibrated real-world corpus, automatic physical evidence collection and in-app best-candidate transactions. No customer images or credentials in the fixtures.
+
 ## Pi catalogue and photo corrections (`feature/photo-workflow`)
 
 - **Symptoms:** the settings page showed the connected model as a label. A new unsaved

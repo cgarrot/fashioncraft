@@ -193,7 +193,7 @@ impl Compiled {
         Ok(
             json!({"preview":true,"simulated":false,"fit_verified":false,"summary":self.summary,"notes":self.notes,
             "requested":spec.jacket_fit,"flat_chest_cm":flat_chest_cm,"panels":panels,"seams":crate::agent_ops::describe_seams(&self.template,None),
-            "visual_trim_count":self.template.trims.len()}),
+            "visual_trim_count":self.template.trims.len()+crate::garment::trims::zipper_trims(&self.template).len()}),
         )
     }
 }

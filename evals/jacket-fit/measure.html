@@ -67,6 +67,7 @@ function draw(){
 for(const key of ['ref','candidate'])el(key).onchange=async e=>{
  const v=active(),file=e.target.files[0];e.target.value='';if(!file)return;
  try{const img=await createImageBitmap(file);if(key==='candidate'&&(!v.ref||img.width*v.ref.height!==v.ref.width*img.height)){img.close();say('Use the same aspect ratio and registration as the reference.');return}
+ if(key==='candidate'&&!confirm('Registration is not verified. Confirm the same crop, scale and pose before overlaying.')){img.close();return}
  if(key==='ref'){if(v.ref&&!confirm('Replace this reference and clear its measurements?')){img.close();return}v.ref?.close();v.candidate?.close();Object.assign(v,fresh());el('tool').value='scale';el('notes').value='';el('known').value='';say('Enter a known distance, then click both endpoints.')}else v.candidate?.close();v[key]=img;draw();}catch{say('Could not decode the image.')}
 };
 canvas.onclick=e=>{const v=active();if(!v.ref)return;const id=el('tool').value,known=Number(el('known').value);
