@@ -1,5 +1,10 @@
 # Repository handoff
 
+## Raised zipped hood (`feature/jacket-fidelity`)
+
+- `68824ff`: opt-in `hood_throat_cm`, with a separate nape, forward brow and a continuous zip to the chin. The tape uses the actual slanted edge length (vertical rise plus 1.8 cm forward projection), not the rise alone. The free face is not sewn. Build and formatting succeeded, 7 jacket, 6 zipper and 11 adapter tests passed. Independent review found no blocking issue.
+- Visual check in the editor: `evals/jacket-fit/high-hood.json` after 1.5 s covered too much of the face. A second isolated 1.8 s CPU trial used 5 cm throat, 39 cm height, 4 cm face extension, 2 cm rear extra, upper stop 0.965. It exposed the face but remained snug; 22/23 seams within threshold, 7 mm crown gap and excessive pressure including neck/clavicle 11.30 kPa. Not accepted as fitted. No calibration or photographic match claim.
+
 ## Two-slider jacket opening (`feature/jacket-fidelity`)
 
 - `7a2c8b7` uses two opposed seam ranges meeting exactly at the middle of the full track. The lower half replaces the independent rib-band closing seam when present. Optional `jacket_fit.zip_bottom_open` and upper `zip_closed` are normalized from the bottom. Each travels on its own half, not freely across the midpoint. No change to solver, contact exclusions, template schema or existing single-slider projects. See [two sliders](jacket-fit.md#two-independent-sliders) and `evals/jacket-fit/two-way.json`.
