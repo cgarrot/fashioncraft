@@ -2214,13 +2214,22 @@ fn finish(
     if let Some(closed) = spec.jacket_fit.and_then(|fit| fit.zip_closed) {
         // Unlike decorative paths, the seam's tracks follow both panels through edits.
         d.zippers.retain(|(_, edge)| edge != "front-center");
-        template.seam_zippers.insert(
-            "front-center".into(),
-            crate::garment::template::SeamZipper {
+        if let Some(bottom) = spec.jacket_fit.and_then(|fit| fit.zip_bottom_open) {
+            jacket_fit::split_zip(
+                &mut template,
                 closed,
-                width_m: 0.016,
-            },
-        );
+                bottom,
+                spec.hem_band == Some(HemBand::Rib),
+            )?;
+        } else {
+            template.seam_zippers.insert(
+                "front-center".into(),
+                crate::garment::template::SeamZipper {
+                    closed,
+                    width_m: 0.016,
+                },
+            );
+        }
         template.compile()?;
     }
     details(&mut template, &mut d, &shifts)?;

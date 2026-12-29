@@ -133,6 +133,80 @@ fn reject_unsupported_or_unsafe_controls_instead_of_ignoring_them() {
     assert!(serde_json::from_value::<GarmentSpec>(v).is_err());
 }
 #[test]
+fn two_sliders_sew_only_the_middle_including_the_band() {
+    use fashioncraft::garment::{
+        GarmentTemplate,
+        trims::{TrimKind, zipper_trims},
+    };
+    let body = Body::of_avatar(&avatar()).unwrap();
+    let mut v: Value =
+        serde_json::from_str(include_str!("../evals/jacket-fit/offset.json")).unwrap();
+    for rib in [true, false] {
+        if !rib {
+            v["hem_band"] = json!("none");
+            for k in ["hem_depth_cm", "hem_ratio", "back_hem_ratio"] {
+                v["jacket_fit"].as_object_mut().unwrap().remove(k);
+            }
+        }
+        let mut whole = 0.;
+        for (lower, upper) in [(0., 1.), (0.25, 0.875), (0.5, 0.5)] {
+            v["jacket_fit"]["zip_bottom_open"] = json!(lower);
+            v["jacket_fit"]["zip_closed"] = json!(upper);
+            let spec: GarmentSpec = serde_json::from_value(v.clone()).unwrap();
+            let built = garment_spec::compile(&spec, &body, None).unwrap();
+            let report = built.pattern_preview(&spec).unwrap();
+            assert_eq!(report["two_way_stops"]["lower_from_hem"], lower);
+            assert_eq!(report["two_way_stops"]["upper_from_hem"], upper);
+            let t: GarmentTemplate =
+                serde_json::from_slice(&serde_json::to_vec(&built.template).unwrap()).unwrap();
+            assert_eq!(t.seam_zippers.len(), 2);
+            assert!(
+                !t.seams
+                    .iter()
+                    .any(|s| s.id == "hem-band-front-right-centre")
+            );
+            let garment = t.compile().unwrap();
+            let sewn: f64 = garment
+                .seams
+                .iter()
+                .filter(|s| s.id.starts_with("front-center"))
+                .flat_map(|s| &s.samples)
+                .map(|p| p.weight_m)
+                .sum();
+            if lower == 0. {
+                whole = sewn;
+                assert!(whole > 0.3);
+            }
+            assert!(
+                (sewn - whole * (upper - lower)).abs() < 1e-8,
+                "{sewn} vs {whole}"
+            );
+            let trims = zipper_trims(&t);
+            let sliders: Vec<_> = trims
+                .iter()
+                .filter(|x| matches!(x.kind, TrimKind::Button { .. }))
+                .collect();
+            assert_eq!(sliders.len(), 2);
+            let bottom = sliders.iter().find(|x| x.id.contains("lower")).unwrap();
+            assert_eq!(
+                bottom.panel_id,
+                if rib && lower == 0. {
+                    "hem-band-front-right"
+                } else {
+                    "bodice-front-right"
+                }
+            );
+        }
+    }
+    for (lo, hi) in [(0.51, 1.), (0., 0.4), (-0.1, 1.)] {
+        v["jacket_fit"]["zip_bottom_open"] = json!(lo);
+        v["jacket_fit"]["zip_closed"] = json!(hi);
+        let spec: GarmentSpec = serde_json::from_value(v.clone()).unwrap();
+        assert!(garment_spec::compile(&spec, &body, None).is_err());
+    }
+}
+
+#[test]
 fn offset_zip_changes_both_panels_and_hood_not_just_the_tape() {
     let body = Body::of_avatar(&avatar()).unwrap();
     let mut v: Value =

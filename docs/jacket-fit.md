@@ -23,7 +23,7 @@ Ask Pi to call `preview_pattern` before `garment_spec`. Use the same `kind` and 
 | `forearm_bow_cm` | 0–3 cm horizontal bow at each underarm edge midpoint; paired arcs retain matching lengths. |
 | `hood_height_cm`, `hood_back_extra_cm` | Hood base to crown 24–48 cm, extra reach of the two rear cubic controls 0–9 cm. This changes fullness, not the base sewing length. Two-panel hood only. |
 | `cuff_ratio`, `hem_ratio` | Rest band length divided by host length, 0.85–1 and 0.80–1 respectively; rib only. Reduced cuff ratio requires a knit. Not a physical elastic casing model. |
-| `zip_closed` | 0–1 fraction of the front seam from hem towards neck, with `front_opening: zip`. A 16 mm seam-bound track and slider replace the two fixed decorative paths. The tape follows the named boundary. Do not duplicate it with `add_trim`. This does not model two-way hardware. |
+| `zip_closed` | 0–1 fraction of the front seam from hem towards neck, with `front_opening: zip`. A 16 mm seam-bound track and slider replace the two fixed decorative paths. The tape follows the named boundary. Do not duplicate it with `add_trim`. By default this is a single slider on the shell. See `zip_bottom_open` for two sliders. |
 
 Sleeve span, extra length and both bow controls require `sleeve_style: raglan` and `straps: long_sleeves`. A garment can satisfy these geometric constraints and still be infeasible on a body. Use the physical check separately.
 
@@ -38,7 +38,13 @@ Sleeve span, extra length and both bow controls require `sleeve_style: raglan` a
 | `back_hem_ratio` | 0.80–1, overrides `hem_ratio` for the back only. Try front 1 and back 0.86 to gather only the back. |
 | `hood_face_extra_cm` | 0–5 cm forward displacement of the two face handles, not the crown or base. |
 
-On the calibrated, unmirrored front, mark the garment axis **from hem to neck**, then mark the main zip in the same direction. The worksheet projects the zip onto the axis perpendicular, correcting for image roll. It refuses to export when the bottom stop is more than 1 cm off the marked axis, the direction is reversed or the offset exceeds the supported range. This is a straight, one-slider opening on the torso, not a side seam, a zip through a separate band, a two-way zip or a functional internal pocket. Never substitute a decorative zip for an unsupported opening. Confirm the geometry and actual drape separately.
+On the calibrated, unmirrored front, mark the garment axis **from hem to neck**, then mark the main zip in the same direction. The worksheet projects the zip onto the axis perpendicular, correcting for image roll. It refuses to export when the bottom stop is more than 1 cm off the marked axis, the direction is reversed or the offset exceeds the supported range. The offset controls a straight opening on the torso, not a side seam or a functional internal pocket. Never substitute a decorative zip for an unsupported opening. Confirm the geometry and actual drape separately.
+
+## Two independent sliders
+
+For a two-way opening set `front_opening: "zip"`, `jacket_fit.zip_closed` (upper stop 0.5–1) and `jacket_fit.zip_bottom_open` (lower stop 0–0.5). Both positions are fractions of the entire track **from the hem**, including the rib band. For instance, setting `zip_closed: 0.90` and `zip_bottom_open: 0.15` leaves the top 10% and bottom 15% open. Set 1 and 0 respectively for both ends closed. Omit `zip_bottom_open` entirely for the original single-slider behavior. This option supports a hood or no collar, and a rib band or no hem band. Preview returns `two_way_stops` separately from the local per-seam closed fractions.
+
+The draft splits the two material boundaries at the same physical station and uses two standard seam zippers. `front-center` runs from the midpoint to the neck and `front-center-lower` from the midpoint to the hem, continuing over both ends of a rib band instead of sewing the band permanently shut. In the seam editor each control is local: 0 at the midpoint and 1 at its outer stop. Each slider stays on its own half, so they cannot both move above or below the middle. At 0.5/0.5 both meet; neither seam supplies stitches. This models sewn intervals, not slider collisions, tooth meshes or a moving hardware simulation. Existing templates do not change.
 
 ## Bounded search, outside the live project
 

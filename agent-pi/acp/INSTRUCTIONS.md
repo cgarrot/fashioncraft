@@ -66,7 +66,11 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   image left, positive right). Check the SIGN and magnitude of the measured top-level
   zip_neck_offset_cm in preview_pattern before building. The internal seam ID front-center
   does not imply a straight vertical opening. Check both hood base lengths and the crown seam.
-  If the reference needs a side-seam zip, two sliders or a separate functional pocket slit,
+  For two opposing sliders on the same opening, use zip_bottom_open (lower stop 0 to 0.5)
+  with zip_closed (upper stop 0.5 to 1). Both are fractions from the hem including the rib band.
+  Verify two_way_stops and both seam IDs front-center and front-center-lower. Do not add a
+  second track or draw the lower slider. Each slider travels only on its own half. Do not infer
+  two sliders merely from two separate zips. For a side-seam zip or a functional pocket slit,
   state what the draft cannot reproduce instead of silently substituting a central zip or a
   bright decorative stripe. Do not draw a substitute pocket zip without explicit approval.
   Keep each preview to one hypothesis, at most three previews. Fix ignored or infeasible fields

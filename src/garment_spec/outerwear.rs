@@ -2127,6 +2127,8 @@ fn jacket(
         },
         finished * 100.,
         match o.opening {
+            FrontOpening::Zip if fit.zip_bottom_open.is_some() =>
+                "two-slider front zipper (each slider travels on its own half)",
             FrontOpening::Zip if fit.zip_closed.is_some() => "adjustable front seam zipper",
             FrontOpening::Zip => "zipped at the front (sewn shut, the zipper drawn)",
             FrontOpening::Open => "open at the front",

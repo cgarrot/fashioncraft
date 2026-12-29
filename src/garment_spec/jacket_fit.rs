@@ -17,6 +17,8 @@ pub struct JacketFit {
     pub cuff_ratio: Option<f64>,
     pub hem_ratio: Option<f64>,
     pub zip_closed: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zip_bottom_open: Option<f64>,
     pub zip_neck_offset_cm: Option<f64>,
     pub back_hem_ratio: Option<f64>,
     pub hem_depth_cm: Option<f64>,
@@ -25,8 +27,15 @@ pub struct JacketFit {
 }
 
 impl JacketFit {
-    fn fields(self) -> [(&'static str, Option<f64>, f64, f64, &'static str); 15] {
+    fn fields(self) -> [(&'static str, Option<f64>, f64, f64, &'static str); 16] {
         [
+            (
+                "zip_bottom_open",
+                self.zip_bottom_open,
+                0.,
+                0.5,
+                "Opt in to two sliders: lower opening as fraction of full front length including rib band, 0 at hem, 0.5 at middle. Requires zip_closed 0.5..1 for upper slider. Omit for one slider.",
+            ),
             (
                 "zip_neck_offset_cm",
                 self.zip_neck_offset_cm,
@@ -154,6 +163,13 @@ impl JacketFit {
         if self.zip_closed.is_some() && spec.front_opening != Some(super::FrontOpening::Zip) {
             return Err("jacket_fit.zip_closed requires front_opening zip".into());
         }
+        if self.zip_bottom_open.is_some()
+            && (!self.zip_closed.is_some_and(|v| v >= 0.5)
+                || matches!(spec.hem_band, Some(HemBand::Waistband))
+                || !matches!(spec.collar, None | Some(Collar::None | Collar::Hood)))
+        {
+            return Err("zip_bottom_open needs zip_closed 0.5..1, a hood or no collar, and rib or no hem band".into());
+        }
         if self.zip_neck_offset_cm.is_some()
             && (self.zip_closed.is_none()
                 || !matches!(spec.collar, None | Some(Collar::None | Collar::Hood)))
@@ -202,6 +218,105 @@ impl JacketFit {
         }
         Ok(())
     }
+}
+
+/// Two existing one-way seams, each sewn from the midpoint outwards. No torn
+/// stitches or special collision exclusions. The right edge runs from hem to
+/// neck; the left runs from neck to hem. Both stops are full-run fractions.
+pub(super) fn split_zip(
+    t: &mut crate::garment::GarmentTemplate,
+    upper: f64,
+    bottom: f64,
+    rib: bool,
+) -> Result<(), String> {
+    use crate::garment::template::SeamZipper;
+    let simple = |id: &str, edge: &str, right: &str, left: &str| {
+        t.seams
+            .iter()
+            .find(|s| {
+                s.id == id
+                    && s.a.panel == right
+                    && s.b.panel == left
+                    && s.reverse_b
+                    && s.notches.is_empty()
+                    && s.a_tail.is_empty()
+                    && s.b_tail.is_empty()
+                    && s.references().all(|r| {
+                        r.edge.as_deref() == Some(edge) && !r.reversed && r.range == [0., 1.]
+                    })
+            })
+            .cloned()
+            .ok_or_else(|| format!("Two-way zipper needs an intact {id} seam"))
+    };
+    let mut top = simple(
+        "front-center",
+        "front-center",
+        "bodice-front-right",
+        "bodice-front-left",
+    )?;
+    let band = if rib {
+        Some(simple(
+            "hem-band-front-right-centre",
+            "end-centre",
+            "hem-band-front-right",
+            "hem-band-front-left",
+        )?)
+    } else {
+        None
+    };
+    let length = |r: &crate::garment::seam::BoundaryRef| {
+        let poly = t
+            .panels
+            .iter()
+            .find(|p| p.id == r.panel)
+            .and_then(|p| p.polygon.as_ref())
+            .ok_or("Missing zipper panel")?;
+        crate::authoring::edge_length(poly, r.edge.as_deref().ok_or("Missing zipper edge")?)
+    };
+    let body = length(&top.a)?;
+    let hem = band
+        .as_ref()
+        .map(|s| length(&s.a))
+        .transpose()?
+        .unwrap_or(0.);
+    if !(body > hem && (length(&top.b)? - body).abs() < 1e-8) {
+        return Err("Two-way zipper needs matching fronts longer than the band".into());
+    }
+    let pivot = (body - hem) / (2. * body);
+    let mut lower = top.clone();
+    lower.id = "front-center-lower".into();
+    top.a.range = [pivot, 1.];
+    top.b.range = [0., 1. - pivot];
+    lower.a.range = [0., pivot];
+    lower.b.range = [1. - pivot, 1.];
+    lower.a.reversed = true;
+    lower.reverse_b = false;
+    if let Some(mut band) = band {
+        if (length(&band.b)? - hem).abs() > 1e-8 {
+            return Err("Two-way zipper needs matching band ends".into());
+        }
+        t.seams.retain(|s| s.id != band.id);
+        band.a.reversed = true;
+        lower.a_tail.push(band.a);
+        lower.b_tail.push(band.b);
+    }
+    let index = t
+        .seams
+        .iter()
+        .position(|s| s.id == top.id)
+        .ok_or("Missing zip seam")?;
+    for (s, closed) in [(&top, 2. * upper - 1.), (&lower, 1. - 2. * bottom)] {
+        t.seam_zippers.insert(
+            s.id.clone(),
+            SeamZipper {
+                closed,
+                width_m: 0.016,
+            },
+        );
+    }
+    t.seams[index] = top;
+    t.seams.push(lower);
+    Ok(())
 }
 
 impl Compiled {
@@ -257,8 +372,12 @@ impl Compiled {
             );
             panels[&panel.id] = json!({"anchor_span_cm":[cm(hi.x-lo.x),cm(hi.y-lo.y)],"edge_cm":edges,"curved":curves});
         }
+        let stops = self.template.seam_zippers.get("front-center-lower").and_then(|lower| {
+            let upper=self.template.seam_zippers.get("front-center")?;
+            Some(json!({"lower_from_hem":(1.-lower.closed)/2.,"upper_from_hem":(1.+upper.closed)/2.}))
+        });
         Ok(
-            json!({"preview":true,"simulated":false,"fit_verified":false,"summary":self.summary,"notes":self.notes,
+            json!({"preview":true,"two_way_stops":stops,"simulated":false,"fit_verified":false,"summary":self.summary,"notes":self.notes,
             "requested":spec.jacket_fit,"zip_neck_offset_cm":zip_neck_offset_cm,"flat_chest_cm":flat_chest_cm,"panels":panels,"seams":crate::agent_ops::describe_seams(&self.template,None),
             "visual_trim_count":self.template.trims.len()+crate::garment::trims::zipper_trims(&self.template).len()}),
         )
