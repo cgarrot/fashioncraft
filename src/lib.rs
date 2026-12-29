@@ -52,6 +52,7 @@ pub mod obj_export;
 pub mod ogc;
 pub mod pattern_import;
 pub mod photo_bench;
+pub mod photo_fidelity;
 pub mod picking;
 pub mod project;
 pub mod redrape;
