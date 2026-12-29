@@ -46,8 +46,10 @@ const GRID: usize = 256;
 const PROFILE_SAMPLES: usize = 16;
 
 /// Physical constraints, kept separate from visual similarity. Every listed
-/// check must be present and `true`; `zip_states_tested` is optional but a
-/// `false` value still fails. Missing required checks fail (unproven).
+/// check must be present and `true`. `zip_states_tested` becomes required when
+/// the reference declares a visible functional `zip` closure; otherwise it is
+/// optional, but a present `false` value still fails. Missing required checks
+/// fail (unproven).
 pub const PHYSICAL_REQUIRED: &[&str] = &[
     "valid_template",
     "seam_mates_and_directions",
@@ -398,6 +400,7 @@ struct Profile {
 struct View {
     unit: CoordUnit,
     scale: ScaleMode,
+    mirrored: bool,
     garment: Vec<Pt>,
     /// Reference-visible parts (name -> polygon); only populated when visible.
     parts: BTreeMap<String, Option<Vec<Pt>>>,
@@ -423,7 +426,11 @@ fn opt_bool(obj: &Value, key: &str, default: bool, what: &str) -> Result<bool, S
     }
 }
 
-fn parse_viewset(v: &Value, what: &str) -> Result<BTreeMap<String, View>, String> {
+fn parse_viewset(
+    v: &Value,
+    what: &str,
+    require_reference_observed: bool,
+) -> Result<BTreeMap<String, View>, String> {
     let obj = v
         .as_object()
         .ok_or_else(|| format!("{what}: object expected"))?;
@@ -432,17 +439,25 @@ fn parse_viewset(v: &Value, what: &str) -> Result<BTreeMap<String, View>, String
         if let Some(view) = obj.get("views").and_then(|vv| vv.get(name)) {
             views.insert(
                 name.to_string(),
-                parse_view(view, &format!("{what}.views.{name}"))?,
+                parse_view(
+                    view,
+                    &format!("{what}.views.{name}"),
+                    require_reference_observed,
+                )?,
             );
         }
     }
     Ok(views)
 }
 
-fn parse_view(v: &Value, what: &str) -> Result<View, String> {
+fn parse_view(v: &Value, what: &str, require_reference_observed: bool) -> Result<View, String> {
     if !opt_bool(v, "aligned", false, what)? {
         return Err(format!("{what}: view must be pre-aligned (aligned: true)"));
     }
+    let mirrored = v
+        .get("mirrored")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| format!("{what}.mirrored: explicit boolean required"))?;
     let unit = match req_str(v, "unit", what)? {
         "cm" => CoordUnit::Cm,
         "normalized" => CoordUnit::Normalized,
@@ -564,7 +579,25 @@ fn parse_view(v: &Value, what: &str) -> Result<View, String> {
             )?;
             let critical = opt_bool(fv, "critical", false, &fw)?;
             let uncertain = opt_bool(fv, "uncertain", false, &fw)?;
-            let observed = opt_bool(fv, "observed", true, &fw)?;
+            let observed = match fv.get("observed") {
+                Some(Value::Bool(b)) => {
+                    if require_reference_observed && !b {
+                        return Err(format!(
+                            "{fw}.observed: reference features must declare observed: true"
+                        ));
+                    }
+                    *b
+                }
+                Some(_) => return Err(format!("{fw}.observed: boolean expected")),
+                None => {
+                    if require_reference_observed {
+                        return Err(format!(
+                            "{fw}.observed: reference features must explicitly declare observed: true"
+                        ));
+                    }
+                    true
+                }
+            };
             let mut alternatives = Vec::new();
             if let Some(alts) = fv.get("alternatives") {
                 let aa = alts
@@ -701,6 +734,7 @@ fn parse_view(v: &Value, what: &str) -> Result<View, String> {
     Ok(View {
         unit,
         scale,
+        mirrored,
         garment,
         parts,
         measurements,
@@ -836,6 +870,17 @@ fn curve_results(
 struct FeatureMatch {
     ref_index: usize,
     cand_index: usize,
+}
+
+/// An opening is critical when declared critical, or intrinsically when it is
+/// a feature of kind `opening` or a functional closure. This does not rely on
+/// an absent `critical` flag defaulting to false.
+fn feature_critical(f: &Feature) -> bool {
+    f.critical || f.kind == "opening"
+}
+
+fn closure_critical(c: &Closure) -> bool {
+    c.critical || c.functional
 }
 
 fn feature_variants(f: &Feature) -> Vec<(&str, &[Pt])> {
@@ -1094,8 +1139,23 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
         ));
     }
 
-    let ref_views = parse_viewset(reference, "reference")?;
-    let cand_views = parse_viewset(candidate, "candidate")?;
+    let ref_views = parse_viewset(reference, "reference", true)?;
+    let cand_views = parse_viewset(candidate, "candidate", false)?;
+
+    // Every view of one document must share the same unit and scale mode:
+    // a cm front with a normalized back would need two different distance
+    // units for curves, closures and construction tolerances, so mixing is
+    // rejected instead of silently sharing one distance scale.
+    for (side, views) in [("reference", &ref_views), ("candidate", &cand_views)] {
+        let mut modes = views.values().map(|v| (v.unit, v.scale));
+        if let Some(first) = modes.next() {
+            if modes.any(|m| m != first) {
+                return Err(format!(
+                    "{side}: front and back views must share the same unit and scale mode; mixed cm/normalized views are not comparable"
+                ));
+            }
+        }
+    }
 
     // Frame compatibility: each view pair must share unit, scale mode and
     // mirroring; visibility is defined by the reference.
@@ -1108,26 +1168,26 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
                 "{name}: reference and candidate must share units and scale mode"
             ));
         }
-        let rmir = opt_bool(
-            reference.get("views").unwrap().get(name).unwrap(),
-            "mirrored",
-            false,
-            &format!("reference.views.{name}"),
-        )?;
-        let cmir = opt_bool(
-            candidate.get("views").unwrap().get(name).unwrap(),
-            "mirrored",
-            false,
-            &format!("candidate.views.{name}"),
-        )?;
-        if rmir != cmir {
+        if rv.mirrored != cv.mirrored {
             return Err(format!(
                 "{name}: reference and candidate must share mirrored flag"
             ));
         }
     }
+    for (name, rv) in &ref_views {
+        if let Some(rf) = rv.features.iter().find(|f| !f.observed) {
+            return Err(format!(
+                "reference.views.{name}.features.{}: reference features must be observed; observed:false is only allowed on candidate features",
+                rf.id
+            ));
+        }
+    }
 
-    let calibrated = ref_views.values().any(|v| v.scale == ScaleMode::Calibrated);
+    let calibrated = ref_views
+        .values()
+        .next()
+        .map(|v| v.scale == ScaleMode::Calibrated)
+        .unwrap_or(false);
     let body_length_cm = match input.get("body_length_cm") {
         Some(v) => {
             let f = finite_f64(v, "body_length_cm")?;
@@ -1337,7 +1397,7 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
         feature_observed += matched;
         for (ri, rf) in rv.features.iter().enumerate() {
             let matched_here = matches.iter().any(|m| m.ref_index == ri);
-            if !matched_here && rf.critical {
+            if !matched_here && feature_critical(rf) {
                 missing_critical.push(format!("{view_name}:{}", rf.id));
             }
             feature_rows.push(json!({
@@ -1345,7 +1405,7 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
                 "id": rf.id,
                 "kind": rf.kind,
                 "matched": matched_here,
-                "critical": rf.critical,
+                "critical": feature_critical(rf),
                 "uncertain": rf.uncertain,
             }));
         }
@@ -1354,7 +1414,7 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
                 continue;
             }
             let matched_here = matches.iter().any(|m| m.cand_index == ci);
-            if !matched_here && cf.critical {
+            if !matched_here && feature_critical(cf) {
                 invented_critical.push(format!("{view_name}:{}", cf.id));
             }
         }
@@ -1437,6 +1497,7 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
                 "endpoint_quality": m.endpoint_quality,
                 "orientation_quality": m.orientation_quality,
                 "functional": rc.functional,
+                "critical": closure_critical(rc),
             }));
         }
         for (ri, rc) in rv.closures.iter().enumerate() {
@@ -1448,7 +1509,7 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
             }
             let matched_here = matches.iter().any(|m| m.ref_index == ri);
             if !matched_here {
-                if rc.critical {
+                if closure_critical(rc) {
                     closure_missing_critical.push(format!("{view_name}:{}", rc.id));
                 }
                 closure_rows.push(json!({
@@ -1456,7 +1517,7 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
                     "id": rc.id,
                     "matched": false,
                     "functional": rc.functional,
-                    "critical": rc.critical,
+                    "critical": closure_critical(rc),
                 }));
             }
         }
@@ -1465,7 +1526,7 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
                 continue;
             }
             let matched_here = matches.iter().any(|m| m.cand_index == ci);
-            if !matched_here && cc.critical {
+            if !matched_here && closure_critical(cc) {
                 closure_invented_critical.push(format!("{view_name}:{}", cc.id));
             }
         }
@@ -1761,17 +1822,33 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
     );
 
     // ---- Physical constraints (separate from resemblance) ------------------
+    // A visible functional zip requires the adjustable closure states check;
+    // the check is optional only when the reference declares no functional zip.
+    let functional_zip_in_reference = ref_views.values().any(|v| {
+        v.closures
+            .iter()
+            .any(|c| c.visible && c.functional && c.kind == "zip")
+    });
+    let mut required_physical: Vec<&str> = PHYSICAL_REQUIRED.to_vec();
+    if functional_zip_in_reference {
+        required_physical.push("zip_states_tested");
+    }
+    let optional_physical: Vec<&str> = PHYSICAL_OPTIONAL
+        .iter()
+        .copied()
+        .filter(|k| !required_physical.contains(k))
+        .collect();
     let mut physical_failed: Vec<String> = Vec::new();
     let mut physical_missing: Vec<String> = Vec::new();
     let physical = input.get("physical").and_then(Value::as_object);
     match physical {
         None => {
-            for k in PHYSICAL_REQUIRED {
+            for k in &required_physical {
                 physical_missing.push((*k).to_string());
             }
         }
         Some(pobj) => {
-            for k in PHYSICAL_REQUIRED {
+            for k in &required_physical {
                 match pobj.get(*k) {
                     Some(Value::Bool(true)) => {}
                     Some(Value::Bool(false)) => physical_failed.push((*k).to_string()),
@@ -1779,7 +1856,7 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
                     None => physical_missing.push((*k).to_string()),
                 }
             }
-            for k in PHYSICAL_OPTIONAL {
+            for k in &optional_physical {
                 match pobj.get(*k) {
                     None => {}
                     Some(Value::Bool(true)) => {}
@@ -1793,7 +1870,13 @@ pub fn evaluate(input: &Value) -> Result<Value, String> {
     gate(
         "physical_constraints_valid",
         physical_pass,
-        json!({"pass": physical_pass, "failed": physical_failed, "missing": physical_missing}),
+        json!({
+            "pass": physical_pass,
+            "failed": physical_failed,
+            "missing": physical_missing,
+            "required": required_physical,
+            "zip_states_tested_required": functional_zip_in_reference,
+        }),
     );
 
     // ---- Verdict -----------------------------------------------------------
@@ -2006,8 +2089,8 @@ mod tests {
                 "cuff_width": m(12.0, if unit == "cm" { "cm" } else { "r" })
             },
             "features": [
-                {"id": "raglan_fl", "kind": "raglan", "points": swing(&[(8.0, 5.0), (30.0, 25.0)])},
-                {"id": "yoke", "kind": "panel_join", "points": swing(&[(5.0, 15.0), (35.0, 15.0)])}
+                {"id": "raglan_fl", "kind": "raglan", "observed": true, "points": swing(&[(8.0, 5.0), (30.0, 25.0)])},
+                {"id": "yoke", "kind": "panel_join", "observed": true, "points": swing(&[(5.0, 15.0), (35.0, 15.0)])}
             ],
             "curves": [
                 {"name": "neckline", "points": p(&[(10.0, 5.0), (20.0, 8.0), (30.0, 5.0)]), "visible": true},
@@ -2490,5 +2573,264 @@ mod tests {
         assert!((half - 1.0 / 3.0).abs() < 0.02, "half={half}");
         let r = resample(&a, 4, "t").unwrap();
         assert!((r[0].x - 0.0).abs() < 1e-12 && (r[3].y - 10.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn mixed_units_across_views_are_rejected() {
+        // B1: front cm/calibrated + back normalized/unknown, each pair coherent
+        let mut doc = document();
+        doc["reference"]["views"]["back"] = view("normalized", "unknown", 65.0);
+        doc["candidate"]["views"]["back"] = view("normalized", "unknown", 65.0);
+        let err = evaluate(&doc).expect_err("mixed reference views must be rejected");
+        assert!(err.contains("must share the same unit"), "err={err}");
+
+        // mixing only in the candidate
+        let mut doc2 = document();
+        doc2["candidate"]["views"]["back"] = view("normalized", "unknown", 65.0);
+        let err2 = evaluate(&doc2).expect_err("mixed candidate views must be rejected");
+        assert!(err2.contains("must share the same unit"), "err2={err2}");
+
+        // normalized reference, candidate front switched to cm
+        let f = view("normalized", "unknown", 65.0);
+        let b = view("normalized", "unknown", 65.0);
+        let mut doc3 = json!({
+            "schema": SCHEMA,
+            "case": "unscaled",
+            "reference": {"presentation": "sewn_flat", "presentation_matched": true, "views": {"front": f, "back": b}},
+            "candidate": {"presentation": "sewn_flat", "presentation_matched": true, "views": {"front": f, "back": b}},
+            "physical": physical(),
+        });
+        doc3["candidate"]["views"]["front"] = view("cm", "calibrated", 1.0);
+        assert!(evaluate(&doc3).is_err());
+    }
+
+    #[test]
+    fn explicit_flags_are_required_on_views_and_reference_features() {
+        let mut doc = document();
+        doc["reference"]["views"]["front"]
+            .as_object_mut()
+            .unwrap()
+            .remove("mirrored");
+        let err = evaluate(&doc).expect_err("missing mirrored must be rejected");
+        assert!(err.contains("mirrored"), "err={err}");
+
+        let mut doc2 = document();
+        doc2["candidate"]["views"]["back"]
+            .as_object_mut()
+            .unwrap()
+            .remove("mirrored");
+        assert!(evaluate(&doc2).is_err());
+
+        let mut doc3 = document();
+        doc3["reference"]["views"]["front"]
+            .as_object_mut()
+            .unwrap()
+            .remove("aligned");
+        assert!(evaluate(&doc3).is_err());
+
+        let mut doc4 = document();
+        doc4["reference"]["views"]["front"]["features"][0]["observed"] = json!(false);
+        let err4 = evaluate(&doc4).expect_err("unobserved reference feature must be rejected");
+        assert!(
+            err4.contains("reference features must declare observed: true"),
+            "err4={err4}"
+        );
+
+        let mut doc5 = document();
+        doc5["reference"]["views"]["front"]["features"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("observed");
+        let err5 =
+            evaluate(&doc5).expect_err("missing observed on reference feature must be rejected");
+        assert!(
+            err5.contains("explicitly declare observed: true"),
+            "err5={err5}"
+        );
+
+        // Candidate `observed` is optional and defaults to counted-as-observed
+        // (strict for precision); explicit false is still accepted.
+        let mut doc6 = document();
+        doc6["candidate"]["views"]["front"]["features"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("observed");
+        assert_eq!(run(&doc6)["verdict"], "pass");
+    }
+
+    #[test]
+    fn intrinsic_critical_openings_do_not_depend_on_default_flags() {
+        // A reference feature of kind "opening" without `critical` is still critical.
+        let mut doc = document();
+        doc["reference"]["views"]["front"]["features"]
+            .as_array_mut()
+            .unwrap()
+            .push(
+                json!({"id": "vent", "kind": "opening", "observed": true, "points": [[5.0, 50.0]]}),
+            );
+        let r = run(&doc);
+        assert_eq!(r["verdict"], "fail");
+        assert!(!gate(&r, "no_missing_or_invented_critical_opening"));
+        let detail = r["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == "no_missing_or_invented_critical_opening")
+            .unwrap();
+        assert!(
+            detail["detail"]["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| {
+                    i["kind"] == "missing_reference_critical_opening" && i["id"] == "front:vent"
+                })
+        );
+
+        // An invented candidate opening without `critical` fails too.
+        let mut doc2 = document();
+        doc2["candidate"]["views"]["front"]["features"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "invented_vent", "kind": "opening", "points": [[5.0, 50.0]]}));
+        let r2 = run(&doc2);
+        assert_eq!(r2["verdict"], "fail");
+        let detail2 = r2["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == "no_missing_or_invented_critical_opening")
+            .unwrap();
+        assert!(
+            detail2["detail"]["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| {
+                    i["kind"] == "invented_candidate_critical_opening"
+                        && i["id"] == "front:invented_vent"
+                })
+        );
+    }
+
+    #[test]
+    fn functional_closures_are_critical_without_the_critical_flag() {
+        let mut doc = document();
+        for side in ["reference", "candidate"] {
+            for v in ["front", "back"] {
+                doc[side]["views"][v]["closures"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("critical");
+            }
+        }
+        doc["candidate"]["views"]["front"]["closures"] = json!([]);
+        let r = run(&doc);
+        assert_eq!(r["verdict"], "fail");
+        assert!(!gate(&r, "no_missing_or_invented_critical_opening"));
+        let detail = r["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == "no_missing_or_invented_critical_opening")
+            .unwrap();
+        assert!(
+            detail["detail"]["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| {
+                    i["kind"] == "missing_reference_critical_closure"
+                        && i["id"] == "front:centre_zip"
+                })
+        );
+
+        // An invented functional closure without `critical` is invented critical.
+        let mut doc2 = document();
+        for side in ["reference", "candidate"] {
+            for v in ["front", "back"] {
+                doc2[side]["views"][v]["closures"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("critical");
+            }
+        }
+        doc2["candidate"]["views"]["front"]["closures"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "extra_pocket", "kind": "pocket", "side": "right",
+                "functional": true, "endpoints": [[34.0, 25.0], [34.0, 35.0]],
+                "orientation": [0.0, 1.0]
+            }));
+        let r2 = run(&doc2);
+        assert_eq!(r2["verdict"], "fail");
+        let detail2 = r2["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == "no_missing_or_invented_critical_opening")
+            .unwrap();
+        assert!(
+            detail2["detail"]["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| {
+                    i["kind"] == "invented_candidate_critical_closure"
+                        && i["id"] == "front:extra_pocket"
+                })
+        );
+    }
+
+    #[test]
+    fn zip_states_tested_is_required_only_for_functional_zips() {
+        // Base fixture has a visible functional zip: removing the check fails.
+        let mut doc = document();
+        doc["physical"]
+            .as_object_mut()
+            .unwrap()
+            .remove("zip_states_tested");
+        let r = run(&doc);
+        assert_eq!(r["verdict"], "fail");
+        assert!(!gate(&r, "physical_constraints_valid"));
+        assert_eq!(r["physical"]["missing"], json!(["zip_states_tested"]));
+        assert_eq!(
+            r["gates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|g| g["name"] == "physical_constraints_valid")
+                .unwrap()["detail"]["zip_states_tested_required"],
+            true
+        );
+
+        // No functional zip in the reference: the check is genuinely optional.
+        let mut doc2 = document();
+        for side in ["reference", "candidate"] {
+            for v in ["front", "back"] {
+                doc2[side]["views"][v]["closures"][0]["kind"] = json!("pocket");
+            }
+        }
+        doc2["physical"]
+            .as_object_mut()
+            .unwrap()
+            .remove("zip_states_tested");
+        let r2 = run(&doc2);
+        assert_eq!(r2["verdict"], "pass");
+        assert_eq!(r2["physical"]["pass"], true);
+        assert_eq!(r2["physical"]["missing"], json!([]));
+
+        // Optional but present false still fails.
+        let mut doc3 = document();
+        for side in ["reference", "candidate"] {
+            for v in ["front", "back"] {
+                doc3[side]["views"][v]["closures"][0]["kind"] = json!("pocket");
+            }
+        }
+        doc3["physical"]["zip_states_tested"] = json!(false);
+        let r3 = run(&doc3);
+        assert_eq!(r3["verdict"], "fail");
+        assert_eq!(r3["physical"]["failed"], json!(["zip_states_tested"]));
     }
 }

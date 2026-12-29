@@ -17,9 +17,15 @@ let report: serde_json::Value = evaluate(&input)?;      // Err = invalid input
 let report: serde_json::Value = evaluate_json(text)?;   // parse + evaluate
 ```
 
-A runnable example is `examples/photo_fidelity.rs` (`cargo run --example photo_fidelity`).
-It prints three synthetic cases: identical (pass, 100), wrong sleeve + missing
-front zip (fail, 95.49), physically invalid but visually identical (fail, 100).
+A runnable example is `examples/photo_fidelity.rs`:
+
+- `cargo run --example photo_fidelity` prints three synthetic cases:
+  identical (pass, 100), wrong sleeve + missing front zip (fail, 95.49),
+  physically invalid but visually identical (fail, 100).
+- `cargo run --example photo_fidelity -- case.json` reads a JSON document,
+  prints the full report as pretty JSON on stdout and exits `0` for pass,
+  `1` for a valid document whose verdict is not pass, `2` for an unreadable
+  file or invalid input.
 
 ## Input contract (`fashioncraft.photo-fidelity/1`)
 
@@ -43,14 +49,17 @@ front zip (fail, 95.49), physically invalid but visually identical (fail, 100).
   match. A `schematic_proxy` or `presentation_matched: false` withholds the
   full score (`verdict: "withheld"`, `score: null`).
 - Both `front` and `back` are required on both sides. Each view must declare
-  `aligned: true` (registration happens once per view outside the evaluator)
-  and must not be mirrored differently on the candidate (`mirrored` must
-  agree).
+  explicitly `aligned: true` (registration happens once per view outside the
+  evaluator) and `mirrored` (boolean); the candidate must share the
+  reference's `mirrored` flag. Missing `aligned` or `mirrored` is rejected.
 - Coordinates are on the aligned frame in centimetres (`unit: "cm"`,
   `scale: {"mode":"calibrated"}`) or in body-length units
   (`unit: "normalized"`, `scale: {"mode":"unknown"}`, where 1.0 is one body
-  length). `body_length_cm` is mandatory when any view is calibrated. Mixing
-  cm and normalized in a view pair is rejected.
+  length). `body_length_cm` is mandatory when views are calibrated. Both
+  views of one document (reference or candidate) must share the same unit
+  and scale mode, and each view pair must share it as well: mixing a cm
+  front with a normalized back is rejected (`Err`), because curve, closure
+  and construction distances use one common distance unit.
 - Visibility is defined by the reference: `visible: true` parts, curves and
   closures are required; `visible: false` ones are ignored. A candidate with
   no corresponding observation gets zero for it.
@@ -68,7 +77,13 @@ front zip (fail, 95.49), physically invalid but visually identical (fail, 100).
     "observed"?, "alternatives": [{"kind","points"}]? }`. Kinds are free-form
     labels (`raglan`, `panel_join`, `opening`, `band_join`, ...). Candidate
     features with `observed: false` are ignored (inferred seams are not
-    counted). `critical: true` marks openings whose presence is mandatory.
+    counted); reference features must explicitly declare `observed: true`
+    (missing or `false` is rejected), while candidate `observed` is optional
+    and defaults to counted-as-observed (strict for precision). Critical
+    openings do not rely on a
+    default flag: any feature with `kind: "opening"` or `critical: true`, and
+    any functional closure, is critical — unmatched on either side it fails
+    the critical-opening gate.
   - `curves`: homologous visible paths
     `{ "name", "points": [[x,y],...], "visible"?, "uncertain"? }`.
   - `closures`: tracked functional or drawn closures
@@ -89,7 +104,10 @@ front zip (fail, 95.49), physically invalid but visually identical (fail, 100).
   `settled_drape`, `intended_seams_closed`,
   `no_failed_pressure_strain_checks`, `independent_visual_review_ok`.
 
-  Optional `zip_states_tested` fails when present and `false`.
+  `zip_states_tested` is **required** whenever the reference declares a
+  visible functional `zip` closure (a missing key then fails as unproven); it
+  is optional only when no functional zip is declared, and a present `false`
+  still fails. No physical check validates an absent proof by default.
 
 Invalid input (wrong schema, unknown unit, unaligned view, mirrored mismatch,
 cm/normalized mismatch, non-positive values, non-finite numbers, malformed
@@ -128,9 +146,10 @@ from the plan.
 4. `score_strictly_above_90` — strict `S > 90.0`; exactly 90.0 fails.
 5. `every_group_at_least_0_80`
 6. `front_and_back_silhouette_at_least_0_85`
-7. `no_missing_or_invented_critical_opening` — unmatched `critical: true`
-   reference feature/closure or unmatched `critical: true` candidate
-   feature/closure fails.
+7. `no_missing_or_invented_critical_opening` — unmatched reference or
+   candidate opening fails; an opening is any feature with `kind: "opening"`,
+   any feature with `critical: true`, or any functional closure (`functional:
+   true`, default), regardless of an absent `critical` flag.
 8. `no_missing_required_measurement`
 9. `key_lengths_within_tolerance` — calibrated views: each required cm
    measurement must satisfy `|c - r| <= max(1 cm, 3 % of r) + declared
@@ -171,13 +190,17 @@ critical, per-feature rows), `curves` (quality, p95 deviation, zero-credit),
 
 ## Tests
 
-Unit tests live in `src/photo_fidelity.rs` (20 tests): identity 100, missing
+Unit tests live in `src/photo_fidelity.rs` (25 tests): identity 100, missing
 view/group/coverage, proxy withholding, wrong dimension + key-length failure,
 missing/wrong-side/drawn closure, reversed orientation, physically invalid
 pattern, non-finite and malformed input, strict 90 boundary, unscaled
 proportions-only, curve shift/reversal, volume invariance/sensitivity,
 missing required measurement, uncertain annotation lower bound, feature
-alternatives, invisible curves and polygon IoU basics.
+alternatives, invisible curves, polygon IoU basics, mixed cm/normalized views
+rejected on either side, explicit `mirrored`/`aligned` and observed reference
+features required, intrinsic critical openings (feature kind `opening` and
+functional closures without any `critical` flag), and conditional
+`zip_states_tested` requirement.
 
 Fast standalone check without rebuilding the whole crate:
 
