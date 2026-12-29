@@ -90,7 +90,12 @@ fn metrics(preview: &Value) -> BTreeMap<&'static str, (f64, &'static str, f64)> 
 }
 
 fn eligible(report: &Value) -> bool {
-    report["ok"] == true
+    matches!(
+        report["run"]["stopped"].as_str(),
+        Some("at rest" | "after the seconds given")
+    ) && report["run"]["steps"].as_u64().is_some_and(|n| n > 0)
+        && report["run_problem"].is_null()
+        && report["ok"] == true
         && report["settling"]["settled"] == true
         && report["simulated"] == true
         && report["pressure_measured"] == true
@@ -224,8 +229,11 @@ fn run(r: Request, drape: bool) -> Result<Value, String> {
                 if let Some(e) = trial.start_problem() {
                     return Err(e);
                 }
-                trial.run_simulation(5., true);
-                Ok(trial.garment_check())
+                let run = trial.run_simulation(5., true);
+                let mut check = trial.garment_check();
+                check["run"] = run;
+                check["run_problem"] = trial.simulation_problem().unwrap_or(Value::Null);
+                Ok(check)
             })();
             let report = attempt.unwrap_or_else(|e| json!({"ok":false,"error":e}));
             let pass = eligible(&report);
@@ -300,7 +308,14 @@ mod tests {
         let mut v = json!({"ok":true,"simulated":true,"pressure_measured":true,"seams":{"open":[],"total":22},"problems":[],"inside_body":[],"pressure_over_limit":[],"strain_over_limit":[]});
         assert!(!eligible(&v));
         v["settling"] = json!({"settled":true});
+        assert!(!eligible(&v));
+        v["run"] = json!({"steps":180,"stopped":"at the wall-clock cap"});
+        assert!(!eligible(&v));
+        v["run"]["stopped"] = json!("at rest");
         assert!(eligible(&v));
+        v["run_problem"] = json!({"error":"solver failure"});
+        assert!(!eligible(&v));
+        v["run_problem"] = Value::Null;
         v["seams"]["open"] = json!([{"gap_mm":30.}]);
         assert!(!eligible(&v));
     }
