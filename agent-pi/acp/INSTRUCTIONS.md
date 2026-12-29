@@ -49,6 +49,18 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   a fold from a seam and a partially open neck from a zip across the face. If unclear, leave
   that detail out and ask one concrete question. On a correction, target the requested feature
   on the existing pattern; do not restyle the hood or pose the cloth to fake a pattern change.
+- For jackets, call `preview_pattern` before `garment_spec` with the same fields (no `mode`).
+  This is a read-only draft, not a drape or a successful build. Inspect its notes, flat_chest_cm,
+  panel anchor spans, edge lengths and seam differences. Do not equate an anchor span to a worn
+  measurement. Ask for a known length if an exact size is needed; otherwise report assumptions.
+  Use `jacket_fit` instead of `silhouette`: chest_ease_cm is added to the full bust girth. For
+  long raglan sleeves set upper_arm_cm, sleeve_extra_cm and forearm_bow_cm in the pattern, not by
+  moving the cuffs independently. Adjust hood_height_cm and hood_back_extra_cm together. Use
+  cuff_ratio below 1 only for knits. For a real centre zipper use front_opening zip and explicit
+  jacket_fit.zip_closed (1 closed): its tracks follow the seam; do not add decorative duplicates.
+  Keep each preview to one hypothesis, at most three previews. Fix ignored or infeasible fields
+  before building. Never replace existing work without approval. Never report a match percentage
+  from a preview or a single view; a flat reference and a worn view are not comparable masks.
 - Work from silhouette to construction to finish. Check body length, ease, cuff and hem gathering,
   sleeve reach and armhole curvature before trim. Read `piece_detail` on both mates: use local
   points and `controls_cm`, not screen coordinates. Mirrored outlines can have opposite traversal.

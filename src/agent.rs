@@ -470,6 +470,12 @@ pub fn tools() -> Vec<Tool> {
             true,
         ),
         tool(
+            "preview_pattern",
+            "Draft garment_spec in memory for the current avatar without mode. Returns panel anchor spans and edge lengths (cm), curves, seam lengths and notes. No project changes, simulation or fit verdict. For jackets inspect jacket_fit before committing the same fields with garment_spec.",
+            object(crate::garment_spec::schema_properties(), &["kind"]),
+            false,
+        ),
+        tool(
             "garment_spec",
             "Build a whole garment from a description: the way to make one from a photo or a \
              request. Fill in what you can see or were told (kind, silhouette, length, neckline, \

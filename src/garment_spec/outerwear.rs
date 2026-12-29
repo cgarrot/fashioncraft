@@ -783,6 +783,24 @@ pub(super) struct Raglan {
     pub k: f64,
 }
 
+/// The sleeve and shell have equal chord lengths. Opposite signed sagittae then give
+/// congruent cubics without changing the neck and underarm anchor positions.
+fn bow_raglan(path: &mut [Seg], edge: &str, cm: f64) -> Result<(), String> {
+    if cm == 0. {
+        return Ok(());
+    }
+    let i = path
+        .iter()
+        .position(|s| s.name == edge)
+        .ok_or("Missing raglan segment")?;
+    let (a, b) = (path[i].at, path[(i + 1) % path.len()].at);
+    let chord = b - a;
+    let unit = chord.try_normalize().ok_or("Degenerate raglan segment")?;
+    let offset = DVec2::new(-unit.y, unit.x) * (cm / 75.);
+    path[i].bend = Some([a.lerp(b, 1. / 3.) + offset, a.lerp(b, 2. / 3.) + offset]);
+    Ok(())
+}
+
 /// Cuts a shell's right half for a raglan sleeve: the neckline is split at `frac` of its
 /// length from the centre, and from there a straight `raglan-right` runs to the underarm,
 /// replacing the shoulder and the armhole. Returns the neck length moved to the sleeve and
@@ -886,6 +904,9 @@ pub(super) fn shell(
         lengthen_top(&mut right, sh.lengthen);
         if sh.raglan {
             rag[usize::from(!front)] = raglan_cut(&mut right, if front { 0.8 } else { 0.7 })?;
+            if let Some(bow) = sh.top.jacket_fit.and_then(|fit| fit.raglan_bow_cm) {
+                bow_raglan(&mut right, "raglan-right", bow)?;
+            }
         }
         let origin = |x: f64, z: f64| DVec3::new(x, sh.origin_y, z);
         // Flat at its plane, or wrapped round the torso from its centre line: both fronts
@@ -1031,6 +1052,7 @@ pub(super) fn shell_top(d: &mut Draft, spec: &GarmentSpec, straps: Straps) -> Ga
     GarmentSpec {
         neckline,
         neckline_depth_cm: spec.neckline_depth_cm,
+        jacket_fit: spec.jacket_fit,
         straps,
         ..GarmentSpec::default()
     }
@@ -1057,7 +1079,13 @@ pub(super) fn finish_upper(
     // A rib gathers a knit's sleeve in. Cut from a woven (the ribs are the garment's own
     // fabric) a cuff 0.85 of the hem is smaller than the arm near the elbow (a leather bomber's
     // was 26 cm round an arm of 24 to 27) and cannot close round it: it is as long as the hem.
-    let cuff_ratio = if o.knit { RIB_CUFF.0 } else { 1. };
+    let fit = top.jacket_fit.unwrap_or_default();
+    let cuff_ratio = fit
+        .cuff_ratio
+        .unwrap_or(if o.knit { RIB_CUFF.0 } else { 1. });
+    if !o.knit && cuff_ratio < 1. {
+        return Err("A woven cuff cannot use a reduced cuff_ratio: use 1 or a knit".into());
+    }
     match sleeves {
         Some((long, width)) => match rag {
             None => {
@@ -1101,7 +1129,15 @@ pub(super) fn finish_upper(
                 ));
             }
             Some(rag) => {
-                raglan_sleeves(d, body, rag, long, cuff.map(|c| (c, cuff_ratio)), vertices)?;
+                raglan_sleeves(
+                    d,
+                    body,
+                    rag,
+                    long,
+                    cuff.map(|c| (c, cuff_ratio)),
+                    vertices,
+                    fit,
+                )?;
                 d.built.push(format!(
                     "raglan sleeves {}",
                     if long { "to the wrist" } else { "short" }
@@ -1229,6 +1265,7 @@ pub(super) fn finish_upper(
                 d,
                 body,
                 rag.is_some(),
+                fit,
                 neck_fr,
                 neck_fl,
                 back_neck,
@@ -1516,6 +1553,7 @@ fn raglan_sleeves(
     long: bool,
     cuff: Option<(f64, f64)>,
     vertices: Option<&[DVec3]>,
+    fit: super::JacketFit,
 ) -> Result<(), String> {
     let s = body.scale();
     let Raglan { nf, nb, f, k } = rag;
@@ -1524,6 +1562,7 @@ fn raglan_sleeves(
     let width = (0.34 * s + 0.06)
         .max(0.33 * body.bust)
         .max(nf + nb + 0.06 * s);
+    let width = fit.upper_arm_cm.map_or(width, |v| v / 100.);
     let q = (width - nf - nb) / 2.;
     if !(q > 0. && q < f.min(k) - 0.02) {
         return Err("This avatar's shoulders are too narrow for a raglan sleeve".into());
@@ -1551,6 +1590,7 @@ fn raglan_sleeves(
         let [joint, elbow] = body.arms[k];
         if long {
             joint.distance(body.wrists[k]) - WRIST_GAP
+                + fit.sleeve_extra_cm.unwrap_or_default() / 100.
         } else {
             joint.distance(elbow) - 0.04
         }
@@ -1560,6 +1600,12 @@ fn raglan_sleeves(
         .fold(f64::INFINITY, f64::min)
         - (df.y.max(db.y) - df.y);
     let want = cuff.map_or(0., |(c, _)| c + BAND_GAP);
+    if fit.sleeve_extra_cm.is_some() && room < want + 0.02 * s {
+        return Err(
+            "Not enough sleeve length below the underarm for this cuff; increase sleeve_extra_cm"
+                .into(),
+        );
+    }
     let m = if long { room } else { room.min(0.08 * s) } - want;
     let m = m.max(0.02 * s);
     let cuff = cuff.map(|(c, ratio)| ((room - m - BAND_GAP).min(c).max(0.02), ratio));
@@ -1577,7 +1623,7 @@ fn raglan_sleeves(
     let qf = df + DVec2::new(z, m);
     let qb = db + DVec2::new(-z, m);
     let shift = DVec2::new(q, 0.);
-    let right: Vec<Seg> = [
+    let mut right: Vec<Seg> = [
         (DVec2::ZERO, "neck-front"),
         (DVec2::new(nf, 0.), "neck-back"),
         (DVec2::new(nf + nb, 0.), "raglan-back"),
@@ -1589,11 +1635,29 @@ fn raglan_sleeves(
     .into_iter()
     .map(|(p, name)| seg(p.x + shift.x, p.y, name))
     .collect();
+    if let Some(bow) = fit.raglan_bow_cm {
+        bow_raglan(&mut right, "raglan-front", -bow)?;
+        bow_raglan(&mut right, "raglan-back", -bow)?;
+    }
+    // Equal outward bows on both underarm edges keep their arc lengths paired.
+    // A cubic with both controls offset by 4/3 of the bow reaches it at t=1/2.
+    if let Some(bow) = fit.forearm_bow_cm.filter(|v| *v > 0.) {
+        for (i, sign) in [(3, 1.), (5, -1.)] {
+            let (a, b) = (right[i].at, right[i + 1].at);
+            let offset = DVec2::new(sign * bow / 75., 0.);
+            right[i].bend = Some([a.lerp(b, 1. / 3.) + offset, a.lerp(b, 2. / 3.) + offset]);
+        }
+    }
     // The left sleeve is its mirror image, front edge still forward.
     let left: Vec<Seg> = mirror_path(&right, right[0].at)
         .into_iter()
         .map(|mut sg| {
             sg.at.x += width;
+            if let Some(controls) = &mut sg.bend {
+                for p in controls {
+                    p.x += width;
+                }
+            }
             sg
         })
         .collect();
@@ -1673,10 +1737,12 @@ fn raglan_sleeves(
 /// A two-panel hood: each panel's base sewn to its half of the neckline from the centre front
 /// to the centre back, the two crowns sewn to each other, the face edges free. It starts flat
 /// behind the head, over the shoulders.
+#[allow(clippy::too_many_arguments)]
 fn hood(
     d: &mut Draft,
     body: &Body,
     raglan: bool,
+    fit: super::JacketFit,
     neck_fr: Vec<(String, String)>,
     neck_fl: Vec<(String, String)>,
     back_neck: Vec<(String, String)>,
@@ -1718,6 +1784,8 @@ fn hood(
     minus.extend(back_minus);
     let l = chain_length(d, &plus).max(chain_length(d, &minus));
     let a = (0.30 * s).max(0.24 * body.shoulders + 0.12 * body.bust + 0.08);
+    let a = fit.hood_height_cm.map_or(a, |v| v / 100.);
+    let extra = fit.hood_back_extra_cm.unwrap_or_default() / 100.;
     let k = 0.46 * l;
     // Hood-local: the base from F (front) to R (back), T at the top; drawn for the +x side
     // with R near the centre line and F outward.
@@ -1736,8 +1804,8 @@ fn hood(
         curved(
             t_pt,
             "crown",
-            DVec2::new(x(0.84 * l), -a),
-            DVec2::new(x(1.17 * l), -0.57 * a),
+            DVec2::new(x(0.84 * l + extra), -a),
+            DVec2::new(x(1.17 * l + extra), -0.57 * a),
         ),
         seg(r_pt.x, r_pt.y, "base"),
     ];
@@ -1876,6 +1944,8 @@ fn jacket(
     } else {
         0.14
     };
+    let fit = spec.jacket_fit.unwrap_or_default();
+    let ease = fit.chest_ease_cm.map_or(ease, |v| v / 100.);
     let (mut b, sleeve_width) = block(body, ease, has_sleeves);
     if o.opening == FrontOpening::SingleBreasted
         && spec.lapel.unwrap_or_default() == LapelStyle::Notched
@@ -1911,7 +1981,7 @@ fn jacket(
     };
     let band = match o.hem_band {
         HemBand::None => None,
-        HemBand::Rib => Some((RIB_HEM.0, RIB_HEM.1 * s)),
+        HemBand::Rib => Some((fit.hem_ratio.unwrap_or(RIB_HEM.0), RIB_HEM.1 * s)),
         HemBand::Waistband => Some((WAISTBAND.0, WAISTBAND.1 * s)),
     };
     let e = finished - band.map_or(0., |b| b.1 + BAND_GAP);
@@ -1992,6 +2062,7 @@ fn jacket(
         },
         finished * 100.,
         match o.opening {
+            FrontOpening::Zip if fit.zip_closed.is_some() => "adjustable front seam zipper",
             FrontOpening::Zip => "zipped at the front (sewn shut, the zipper drawn)",
             FrontOpening::Open => "open at the front",
             FrontOpening::SingleBreasted => "single-breasted",

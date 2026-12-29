@@ -1460,6 +1460,16 @@ impl HeadlessSession {
             "set_avatar" => self.set_avatar(args),
             "grading" => self.grading(args),
             "draft_garment" => self.draft_garment_tool(args),
+            "preview_pattern" => serde_json::from_value::<garment_spec::GarmentSpec>(args.clone())
+                .map_err(|e| format!("The garment spec: {e}"))
+                .and_then(|spec| {
+                    let m = measure(&self.project.avatar_path)?;
+                    let body = garment_spec::Body::measure(&m.body, &m.joints)?;
+                    let vertices = (!self.project.avatar_removed)
+                        .then_some(self.scene.collider.surface.vertices.as_slice());
+                    garment_spec::compile(&spec, &body, vertices)?.pattern_preview(&spec)
+                })
+                .map(|v| ToolResult::json(&v)),
             "garment_spec" => return self.garment_spec_tool(args),
             "set_fabric" => self.set_fabric(args),
             "set_color" => self.set_color(args),
@@ -2394,6 +2404,14 @@ impl HeadlessSession {
             Ok(s) => s,
             Err(e) => return ToolResult::error(format!("The garment spec: {e}")),
         };
+        if mode
+            .as_ref()
+            .is_some_and(|m| !matches!(m.as_str(), Some("add" | "replace")))
+        {
+            return ToolResult::error(
+                "mode must be add or replace; use preview_pattern for a dry run",
+            );
+        }
         let add = mode.as_ref().and_then(Value::as_str) != Some("replace")
             && !self.project.template.panels.is_empty();
         let clear_before = self.start_problem().is_none();

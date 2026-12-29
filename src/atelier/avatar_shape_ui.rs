@@ -1062,6 +1062,18 @@ impl Atelier {
 }
 
 impl Atelier {
+    pub(super) fn preview_spec(
+        &self,
+        spec: &fashioncraft::garment_spec::GarmentSpec,
+    ) -> Result<serde_json::Value, String> {
+        use fashioncraft::garment_spec;
+        let measured = measure(&self.project.avatar_path)?;
+        let body = garment_spec::Body::measure(&measured.body, &measured.joints)?;
+        let vertices = (!self.project.avatar_removed)
+            .then_some(self.scene.collider.surface.vertices.as_slice());
+        garment_spec::compile(spec, &body, vertices)?.pattern_preview(spec)
+    }
+
     /// garment_spec: the garment `spec` describes, drafted for this avatar, sewn and placed
     /// around it, instead of the pieces there or (`add`) worn over them. Says what was built.
     pub(super) fn agent_spec(

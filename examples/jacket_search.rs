@@ -1,0 +1,256 @@
+//! Bounded rest-pattern search. Never opens a live user project. See docs/jacket-fit.md.
+use fashioncraft::{
+    agent_headless::{HeadlessOptions, HeadlessSession, default_avatar_path},
+    garment_spec::{GarmentSpec, Kind},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, path::PathBuf};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    schema: String,
+    spec: GarmentSpec,
+    targets_cm: BTreeMap<String, f64>,
+    #[serde(default)]
+    avatar: Option<PathBuf>,
+}
+
+// A measurement is paired with the one parameter used to propose its correction.
+// A material path is not a measurement of a particular drape or a pixel score.
+fn metrics(preview: &Value) -> BTreeMap<&'static str, (f64, &'static str, f64)> {
+    let p = &preview["panels"];
+    let mut m = BTreeMap::new();
+    let mut add = |key, v: Option<f64>, field, gain| {
+        if let Some(value) = v {
+            m.insert(key, (value, field, gain));
+        }
+    };
+    let right = &p["sleeve-right"];
+    add(
+        "sleeve_span",
+        right["anchor_span_cm"][0].as_f64(),
+        "upper_arm_cm",
+        1.,
+    );
+    add(
+        "sleeve_drop",
+        right["anchor_span_cm"][1].as_f64(),
+        "sleeve_extra_cm",
+        1.,
+    );
+    add(
+        "hood_height",
+        p["hood-right"]["anchor_span_cm"][1].as_f64(),
+        "hood_height_cm",
+        1.,
+    );
+    add(
+        "hood_crown",
+        p["hood-right"]["edge_cm"]["crown"].as_f64(),
+        "hood_back_extra_cm",
+        1.,
+    );
+    if let Some(hem) = right["edge_cm"]["hem"].as_f64().filter(|v| *v > 0.) {
+        add(
+            "flat_cuff",
+            p["cuff-right"]["edge_cm"]["attach"]
+                .as_f64()
+                .map(|x| x / 2.),
+            "cuff_ratio",
+            2. / hem,
+        );
+    }
+    let circumference = [
+        "hem-band-front-right",
+        "hem-band-front-left",
+        "hem-band-back",
+    ]
+    .iter()
+    .map(|id| p[*id]["edge_cm"]["attach"].as_f64())
+    .sum::<Option<f64>>();
+    if let Some(c) = circumference.filter(|c| *c > 0.) {
+        let ratio = preview["requested"]["hem_ratio"].as_f64().unwrap_or(0.90);
+        add("flat_hem_band", Some(c / 2.), "hem_ratio", 2. * ratio / c);
+    }
+    add(
+        "flat_chest",
+        preview["flat_chest_cm"].as_f64(),
+        "chest_ease_cm",
+        2.,
+    );
+    m
+}
+
+fn eligible(report: &Value) -> bool {
+    report["ok"] == true
+        && report["settling"]["settled"] == true
+        && report["simulated"] == true
+        && report["pressure_measured"] == true
+        && report["seams"]["open"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+        && report["seams"]["total"].as_u64().is_some_and(|n| n > 0)
+        && [
+            "problems",
+            "pressure_over_limit",
+            "strain_over_limit",
+            "inside_body",
+        ]
+        .iter()
+        .all(|field| report[*field].as_array().is_some_and(Vec::is_empty))
+}
+
+fn run(r: Request, drape: bool) -> Result<Value, String> {
+    if r.schema != "fashioncraft.jacket-search/1"
+        || r.spec.kind != Kind::Jacket
+        || r.spec.jacket_fit.is_none()
+        || r.targets_cm.is_empty()
+        || r.targets_cm
+            .values()
+            .any(|v| !v.is_finite() || !(1.0..=250.).contains(v))
+    {
+        return Err(
+            "Expected a v1 jacket search, jacket_fit and positive targets in cm (1..250)".into(),
+        );
+    }
+    let avatar = r.avatar.unwrap_or_else(default_avatar_path);
+    let mut session = HeadlessSession::empty(avatar.clone(), HeadlessOptions::default())?;
+    let mut spec = serde_json::to_value(&r.spec).map_err(|e| e.to_string())?;
+    let mut trace = Vec::new();
+    let mut candidates = Vec::new();
+    let mut best = f64::INFINITY;
+    let mut stalled = 0;
+    let schema = garment_spec_schema();
+    for _ in 0..12 {
+        let result = session.call_tool("preview_pattern", &spec);
+        let Ok(preview) = serde_json::from_str::<Value>(&result.joined_text()) else {
+            trace.push(json!({"error":result.joined_text(),"fit":spec["jacket_fit"]}));
+            break;
+        };
+        if preview["preview"] != true {
+            return Err("No preview returned".into());
+        }
+        let observed = metrics(&preview);
+        let mut errors = json!({});
+        let mut loss = 0.;
+        let mut proposals = Vec::new();
+        for (k, target) in &r.targets_cm {
+            let &(actual, field, gain) = observed
+                .get(k.as_str())
+                .ok_or_else(|| format!("Unknown or unavailable target {k}"))?;
+            let old = spec["jacket_fit"][field]
+                .as_f64()
+                .ok_or_else(|| format!("Set jacket_fit.{field} explicitly for target {k}"))?;
+            let delta = target - actual;
+            errors[k] = json!({"target_cm":target,"actual_cm":actual,"error_cm":-delta});
+            loss += (delta / target).abs();
+            let bounds = &schema[field];
+            let next = (old + delta * gain).clamp(
+                bounds["minimum"].as_f64().unwrap(),
+                bounds["maximum"].as_f64().unwrap(),
+            );
+            if (next - old).abs() > 1e-6 && delta.abs() > 0.05 {
+                proposals.push(((delta / target).abs(), field, next));
+            }
+        }
+        loss /= r.targets_cm.len() as f64;
+        trace.push(json!({"fit":spec["jacket_fit"],"measurements":errors,"mean_absolute_relative_error":loss,"notes":preview["notes"]}));
+        candidates.push((loss, spec.clone()));
+        if loss >= best - 1e-6 {
+            stalled += 1;
+        } else {
+            best = loss;
+            stalled = 0;
+        }
+        if stalled >= 2 {
+            break;
+        }
+        proposals.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let Some(next) = proposals.into_iter().find_map(|(_, field, value)| {
+            let mut next = spec.clone();
+            next["jacket_fit"][field] = json!(value);
+            (!candidates.iter().any(|(_, v)| v == &next)).then_some(next)
+        }) else {
+            break;
+        };
+        spec = next;
+    }
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut trials = Vec::new();
+    let mut feasible = None;
+    if drape {
+        for (_, v) in candidates.iter().take(3) {
+            // Every trial owns a fresh scene. Neither failure nor cancellation can apply it.
+            let attempt = (|| -> Result<Value, String> {
+                let mut trial = HeadlessSession::empty(
+                    avatar.clone(),
+                    HeadlessOptions {
+                        sim_seconds_cap: 5.,
+                        wall_seconds_cap: 120.,
+                        ..Default::default()
+                    },
+                )?;
+                trial.build_spec(
+                    &serde_json::from_value(v.clone()).map_err(|e| e.to_string())?,
+                    false,
+                )?;
+                if let Some(e) = trial.start_problem() {
+                    return Err(e);
+                }
+                trial.run_simulation(5., true);
+                Ok(trial.garment_check())
+            })();
+            let report = attempt.unwrap_or_else(|e| json!({"ok":false,"error":e}));
+            let pass = eligible(&report);
+            trials.push(json!({"fit":v["jacket_fit"],"check":report,"eligible":pass}));
+            if pass {
+                feasible = Some(v.clone());
+                break;
+            }
+        }
+    }
+    Ok(
+        json!({"schema":"fashioncraft.jacket-search-result/1","visual_score":null,"applied":false,"previews":trace,
+        "closest_rest_spec":candidates.first().map(|(_,v)|v),"physical_trials":trials,"best_feasible_spec":feasible}),
+    )
+}
+fn garment_spec_schema() -> Value {
+    fashioncraft::garment_spec::schema_properties()["jacket_fit"]["properties"].clone()
+}
+fn main() -> Result<(), String> {
+    let mut args = std::env::args().skip(1);
+    let input = args
+        .next()
+        .ok_or("usage: jacket_search request.json [--drape]")?;
+    let drape = match args.next().as_deref() {
+        None => false,
+        Some("--drape") => true,
+        _ => return Err("Expected --drape".into()),
+    };
+    if args.next().is_some() {
+        return Err("Unexpected arguments".into());
+    }
+    let request = serde_json::from_slice(&std::fs::read(input).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&run(request, drape)?).unwrap()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn no_partial_check_can_win() {
+        let mut v = json!({"ok":true,"simulated":true,"pressure_measured":true,"seams":{"open":[],"total":22},"problems":[],"inside_body":[],"pressure_over_limit":[],"strain_over_limit":[]});
+        assert!(!eligible(&v));
+        v["settling"] = json!({"settled":true});
+        assert!(eligible(&v));
+        v["seams"]["open"] = json!([{"gap_mm":30.}]);
+        assert!(!eligible(&v));
+    }
+}

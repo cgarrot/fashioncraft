@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FashionCraft · Jacket observations</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f3ef;color:#1b303a;font:15px/1.5 system-ui}header{background:#152c38;color:#fff;padding:19px 4vw;display:flex;align-items:center;justify-content:space-between}header b{font-size:20px}main{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:22px;margin:3vw}aside,section{background:white;border:1px solid #ddd;border-radius:12px;padding:18px}button,input,select{font:inherit;max-width:100%;padding:7px;border-radius:6px;border:1px solid #bbc6c8;background:white;color:inherit}button{cursor:pointer}button:hover{background:#e2ede9}.primary{background:#106a59;color:white;border:0}.primary:hover{background:#144139}label{display:block;font-weight:600;margin:11px 0 4px}small{color:#48616b}canvas{width:100%;display:block;background:#e8ebe9;cursor:crosshair;margin-top:12px}#msg{color:#985319;min-height:44px}#rows{font-variant-numeric:tabular-nums}#rows div{display:flex;justify-content:space-between;border-top:1px solid #eee;padding:7px 0}#rows button{padding:1px 5px}h2{font-size:17px;margin:0}input[type=range],select{width:100%}footer{margin:3vw;max-width:80ch}@media(max-width:850px){main{grid-template-columns:1fr}}
+</style>
+<header><b>FashionCraft / Jacket observations</b><span>Local only · no upload</span></header>
+<main><section>
+<select id="view" aria-label="Reference view"><option value="front">Front · flat</option><option value="back">Back · flat</option></select>
+<label>Reference image <input type="file" id="ref" accept="image/png,image/jpeg,image/webp"></label>
+<canvas width="960" height="780" id="board" aria-label="Click two endpoints to measure a line"></canvas>
+<p id="msg" role="status">Choose a flat reference image, then mark the two ends of a known length.</p>
+<details><summary>Compare an aligned candidate (optional)</summary>
+<label>Candidate · same crop, scale and pose <input type="file" id="candidate" accept="image/png,image/jpeg,image/webp"></label>
+<label for="mix">Candidate opacity</label><input id="mix" type="range" min="0" max="100" value="42"><button id="clearOverlay">Remove overlay</button>
+<p>Overlay only. This is not an automatic match score. Do not compare a worn render to a flat reference.</p></details>
+</section><aside>
+<h2>1 · Calibrate each view</h2><label for="known">Known distance (cm)</label><input id="known" type="number" min="1" max="250" step="0.1" placeholder="Measured, not guessed">
+<label for="tool">2 · Mark two endpoints</label><select id="tool"><option value="scale">Scale reference</option><option value="flat_chest">Chest · underarm to underarm</option><option value="flat_cuff">One relaxed cuff · across</option><option value="flat_hem_band">Relaxed hem band · across</option><option value="hood_height">Flat hood · base to crown</option><option value="zip">Main zip stops · note only</option><option value="detail">Secondary opening · note only</option></select>
+<p><small id="scale">Scale unavailable</small></p><button id="cancel">Cancel line</button>
+<label for="notes">Construction notes / uncertainties</label><textarea id="notes" rows="4" style="width:100%"></textarea>
+<h2>3 · Review measurements</h2><div id="rows"></div>
+<p><small>Use one source view per dimension. For a folded or obscured feature, leave it out.</small></p>
+<button class="primary" id="save">Export observation sheet</button>
+</aside></main>
+<footer>Only marked coordinates, distances and notes are exported. No garment size can be recovered from an uncalibrated photograph alone. Verify the proposed targets before copying <code>targets_cm</code> into a jacket search request. This sheet is not a full fidelity evaluation.</footer>
+<script>
+'use strict';
+const el=id=>document.getElementById(id), canvas=el('board'),ctx=canvas.getContext('2d');
+const fresh=()=>({ref:null,candidate:null,lines:{},notes:'',start:null});
+const views={front:fresh(),back:fresh()}, active=()=>views[el('view').value];
+const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+const scale=v=>v.lines.scale?v.lines.scale.cm/distance(...v.lines.scale.points):null;
+const targets=['flat_chest','flat_cuff','flat_hem_band','hood_height'];
+const say=text=>el('msg').textContent=text;
+function sheet(){
+ const output={schema:'fashioncraft.jacket-observations/1',views:{},targets_cm:{},conflicts:[]};
+ for(const [name,v] of Object.entries(views)){
+  if(!v.ref)continue;
+  const lines={};
+  for(const [id,line] of Object.entries(v.lines)){
+   const cm=+(distance(...line.points)*scale(v)).toFixed(2);lines[id]={points_px:line.points,cm};
+   if(targets.includes(id)){
+    if(id in output.targets_cm){delete output.targets_cm[id];output.conflicts.push(id)}else output.targets_cm[id]=cm;
+   }
+  }
+  output.views[name]={image_px:[v.ref.width,v.ref.height],cm_per_pixel:scale(v),lines,notes:v.notes};
+ }
+ return output;
+}
+function draw(){
+ const v=active();ctx.clearRect(0,0,canvas.width,canvas.height);
+ if(v.ref){canvas.width=Math.min(1600,v.ref.width);canvas.height=Math.round(canvas.width*v.ref.height/v.ref.width);ctx.drawImage(v.ref,0,0,canvas.width,canvas.height);
+  if(v.candidate){ctx.globalAlpha=Number(el('mix').value)/100;ctx.drawImage(v.candidate,0,0,canvas.width,canvas.height);ctx.globalAlpha=1}
+  for(const [id,l] of Object.entries({...v.lines,...(v.start?{start:{points:[v.start]}}:{})})){
+   ctx.beginPath();ctx.lineWidth=4;ctx.strokeStyle=id==='scale'?'#ffbf35':'#25f2c5';
+   for(const [x,y] of l.points){const a=x*canvas.width/v.ref.width,b=y*canvas.height/v.ref.height;ctx.lineTo(a,b);ctx.fillStyle=ctx.strokeStyle;ctx.fillRect(a-5,b-5,10,10)}ctx.stroke();
+  }
+ }
+ el('scale').textContent=scale(v)?`${(1/scale(v)).toFixed(2)} px/cm`:'Scale unavailable';
+ const rows=el('rows');rows.replaceChildren();const report=sheet();
+ for(const [view,val] of Object.entries(report.views))for(const [id,l] of Object.entries(val.lines)){
+  if(id==='scale')continue;const row=document.createElement('div'),b=document.createElement('button');row.textContent=`${view} · ${id} ${l.cm} cm`;b.textContent='×';b.onclick=()=>{delete views[view].lines[id];draw()};row.append(b);rows.append(row);
+ }
+ if(report.conflicts.length)rows.append('Duplicate targets excluded: '+report.conflicts.join(', '));
+}
+for(const key of ['ref','candidate'])el(key).onchange=async e=>{
+ const v=active(),file=e.target.files[0];e.target.value='';if(!file)return;
+ try{const img=await createImageBitmap(file);if(key==='candidate'&&(!v.ref||img.width*v.ref.height!==v.ref.width*img.height)){img.close();say('Use the same aspect ratio and registration as the reference.');return}
+ if(key==='ref'){if(v.ref&&!confirm('Replace this reference and clear its measurements?')){img.close();return}v.ref?.close();v.candidate?.close();Object.assign(v,fresh());el('tool').value='scale';el('notes').value='';el('known').value='';say('Enter a known distance, then click both endpoints.')}else v.candidate?.close();v[key]=img;draw();}catch{say('Could not decode the image.')}
+};
+canvas.onclick=e=>{const v=active();if(!v.ref)return;const id=el('tool').value,known=Number(el('known').value);
+ if(id==='scale'&&!(known>=1&&known<=250)){say('Enter a measured distance between 1 and 250 cm.');return}
+ if(id!=='scale'&&!scale(v)){say('Calibrate this view first.');return}
+ const r=canvas.getBoundingClientRect(),p=[(e.clientX-r.left)*v.ref.width/r.width,(e.clientY-r.top)*v.ref.height/r.height];
+ if(!v.start){v.start=p;say('Mark the other endpoint.');draw();return}
+ if(distance(v.start,p)<4){say('Choose two distinct endpoints.');return}
+ v.lines[id]={points:[v.start,p],cm:known};v.start=null;say(id==='scale'?'Scale set. Choose a measurement on the right.':'Line recorded. Mark again to replace it.');draw();
+};
+el('view').onchange=()=>{const v=active();for(const x of Object.values(views))x.start=null;el('notes').value=v.notes;el('known').value=v.lines.scale?.cm??'';el('tool').value='scale';say('Use a scale from this view.');draw()};
+el('notes').oninput=e=>active().notes=e.target.value;
+el('tool').onchange=el('cancel').onclick=()=>{active().start=null;say('Click both endpoints.');draw()};
+el('mix').oninput=draw;el('clearOverlay').onclick=()=>{active().candidate?.close();active().candidate=null;draw()};
+el('save').onclick=()=>{const s=sheet();if(!Object.keys(s.views).length||s.conflicts.length){say('Load a reference and resolve duplicate measurements first.');return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(s,null,2)],{type:'application/json'}));a.download='jacket-observations.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+</script></html>

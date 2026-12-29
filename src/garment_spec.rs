@@ -61,7 +61,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bodysuit;
+mod jacket_fit;
 mod lower;
+pub use jacket_fit::JacketFit;
 mod outerwear;
 mod polo;
 mod style;
@@ -601,6 +603,9 @@ pub struct GarmentSpec {
     /// A jacket or coat belted at the waist (a trench coat's belt), over its hem as it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub belt: Option<bool>,
+    /// Optional measured jacket controls. Omitted on legacy specs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jacket_fit: Option<JacketFit>,
 }
 
 impl<'de> Deserialize<'de> for GarmentSpec {
@@ -816,6 +821,7 @@ pub fn resolve_style(map: &mut serde_json::Map<String, Value>) {
 /// tool's).
 pub fn schema_properties() -> Value {
     json!({
+        "jacket_fit": JacketFit::schema(),
         "kind": {"type": "string", "enum": ["dress", "top", "skirt", "bodysuit", "jacket", "bomber", "hoodie", "coat", "blazer", "trousers", "pants", "cargo", "shorts", "jumpsuit", "overalls", "cape", "cloak", "underwear", "boxer_briefs", "boxers", "trunks", "briefs", "panties", "bikini_bottom", "bralette", "bra", "bikini_top", "bikini", "underwear_set", "polo", "polo_shirt", "shirt", "button_up", "trench", "peacoat"], "description": "polo (polo_shirt): a knit polo with set-in sleeves, a ribbed collar folded at its roll line (collar polo_rib) and a buttoned placket (front_opening placket), short sleeves and jersey unless given; shirt (button_up): the same block with a two-piece shirt collar (stand and fall) buttoned all down the front (single_breasted), long sleeves, cotton. underwear (stretch knit): boxer_briefs (boxers, trunks: short legs, gusset, waistband, a contoured pouch unless pouch flat), briefs (panties, bikini_bottom: leg_cut low, classic or high), bralette (bra, bikini_top: cups on an underbust band, straps to the back band), bikini (underwear_set: bralette and briefs). bodysuit: a close one-piece from the shoulders to the crotch, legs bare (bodysuits, gymnastics and dance leotards, one-piece swimsuits); cut from stretch knit unless fabric is given. jacket: split front, set-in or raglan sleeves; bomber (cropped, zip, ribbed neck band, cuffs and hem), hoodie (hood, ribbed cuffs and hem, jersey), coat (knee length, zip), blazer (hip length unless given, single_breasted with notched lapels, welt pockets, wool), trench (knee length, double_breasted with notched lapels, belt, welt pockets, cotton) and peacoat (hip length, double_breasted with notched lapels, wool) fill in their usual fields where the spec says nothing. trousers: four leg panels; shorts (mini length), cargo (cargo pockets). jumpsuit: an upper body sewn to trousers at the waist (with sleeves or wide_straps), bib overalls otherwise. cape: hangs from the shoulders, open at the front"},
         "silhouette": {"type": "string", "enum": ["fitted", "a_line", "fit_and_flare", "shift"], "description": "fitted: close, straight skirt; a_line (default); fit_and_flare: full skirt; shift: loose"},
         "length": {"type": "string", "enum": ["crop", "waist", "hip", "mini", "knee", "midi", "ankle", "floor"], "description": "crop/waist/hip for tops and jackets (hip by default); knee by default for dresses and skirts; trousers: mini (shorts), knee, midi or ankle (default)"},
@@ -1661,6 +1667,9 @@ pub fn compile(
     body: &Body,
     vertices: Option<&[DVec3]>,
 ) -> Result<Compiled, String> {
+    if let Some(fit) = spec.jacket_fit {
+        fit.validate(spec)?;
+    }
     for (given, field) in [
         (spec.underwear.is_some(), "underwear"),
         (spec.pouch.is_some(), "pouch"),
@@ -2202,6 +2211,18 @@ fn finish(
         looks.push((c.id.clone(), c.preset, c.color_rgb.or(spec.color_rgb)));
     }
     let (mut template, shifts) = into_template(&d, fabrics)?;
+    if let Some(closed) = spec.jacket_fit.and_then(|fit| fit.zip_closed) {
+        // Unlike decorative paths, the seam's tracks follow both panels through edits.
+        d.zippers.retain(|(_, edge)| edge != "front-center");
+        template.seam_zippers.insert(
+            "front-center".into(),
+            crate::garment::template::SeamZipper {
+                closed,
+                width_m: 0.016,
+            },
+        );
+        template.compile()?;
+    }
     details(&mut template, &mut d, &shifts)?;
     let tailored_coat = spec.kind == Kind::Jacket
         && matches!(

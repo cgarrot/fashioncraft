@@ -1,0 +1,166 @@
+//! CPU regression cases for the photo jacket. No images, Pi process or credentials required.
+use fashioncraft::{
+    agent_headless::{HeadlessOptions, HeadlessSession},
+    garment_spec::{self, Body, GarmentSpec},
+};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+fn avatar() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/makehuman/mannequin.obj")
+}
+fn jacket() -> Value {
+    json!({"kind":"jacket","length_cm":54.,"fabric":"jersey","collar":"hood","cuffs":"rib","hem_band":"rib","front_opening":"zip","sleeve_style":"raglan","straps":"long_sleeves"})
+}
+fn controls() -> Value {
+    json!({"chest_ease_cm":24.,"sleeve_extra_cm":6.,"upper_arm_cm":41.,"raglan_bow_cm":0.8,"forearm_bow_cm":1.,"hood_height_cm":36.,"hood_back_extra_cm":3.,"cuff_ratio":0.95,"hem_ratio":0.92})
+}
+fn preview(session: &mut HeadlessSession, spec: Value) -> Value {
+    let r = session.call_tool("preview_pattern", &spec);
+    serde_json::from_str(&r.joined_text()).unwrap_or_else(|_| panic!("{}", r.joined_text()))
+}
+#[test]
+fn the_zip_follows_the_seam_without_locking_the_front_panels() {
+    use fashioncraft::garment::trims::{TrimKind, zipper_trims};
+    let body = Body::of_avatar(&avatar()).unwrap();
+    let mut slider_y = Vec::new();
+    for closed in [0., 0.5, 1.] {
+        let mut v = jacket();
+        v["jacket_fit"] = json!({"zip_closed":closed});
+        let t = garment_spec::compile(&serde_json::from_value(v).unwrap(), &body, None)
+            .unwrap()
+            .template;
+        assert_eq!(t.seam_zippers["front-center"].closed, closed);
+        assert!(t.trims.is_empty());
+        let visible = zipper_trims(&t);
+        assert_eq!(visible.len(), 3);
+        if let TrimKind::Button { center_m, .. } = visible[2].kind {
+            slider_y.push(center_m.y);
+        }
+        let loaded: fashioncraft::garment::GarmentTemplate =
+            serde_json::from_slice(&serde_json::to_vec(&t).unwrap()).unwrap();
+        loaded.compile().unwrap();
+        assert_eq!(
+            serde_json::to_value(loaded).unwrap(),
+            serde_json::to_value(t).unwrap()
+        );
+    }
+    assert_eq!(slider_y.len(), 3);
+    assert!(slider_y.windows(2).all(|y| y[0] > y[1]), "{slider_y:?}");
+}
+
+#[test]
+fn a_preview_never_installs_a_candidate_and_the_mates_stay_paired() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = HeadlessSession::empty(
+        avatar(),
+        HeadlessOptions {
+            work_dir: dir.path().join("work"),
+            documents_dir: dir.path().join("docs"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let before = session.scene_summary();
+    let mut spec = jacket();
+    let old = preview(&mut session, spec.clone());
+    spec["jacket_fit"] = controls();
+    let now = preview(&mut session, spec);
+    assert_eq!(before, session.scene_summary());
+    assert_eq!(now["simulated"], false);
+    assert_eq!(now["fit_verified"], false);
+    let p = &now["panels"];
+    assert_eq!(p["hood-right"]["anchor_span_cm"][1], 36.0);
+    assert_eq!(p["sleeve-left"]["anchor_span_cm"][0], 41.0);
+    assert!(
+        p["bodice-front-right"]["anchor_span_cm"][0]
+            .as_f64()
+            .unwrap()
+            > old["panels"]["bodice-front-right"]["anchor_span_cm"][0]
+                .as_f64()
+                .unwrap()
+    );
+    for side in ["left", "right"] {
+        let sleeve = &p[format!("sleeve-{side}")];
+        assert_eq!(sleeve["curved"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            sleeve["edge_cm"]["underarm-front"],
+            sleeve["edge_cm"]["underarm-back"]
+        );
+        let ratio = p[format!("cuff-{side}")]["edge_cm"]["attach"]
+            .as_f64()
+            .unwrap()
+            / sleeve["edge_cm"]["hem"].as_f64().unwrap();
+        assert!((ratio - 0.95).abs() < 0.01);
+    }
+    for s in now["seams"].as_array().unwrap() {
+        if s["id"].as_str().unwrap().starts_with("raglan-") {
+            assert!(s["difference_cm"].as_f64().unwrap().abs() < 0.2, "{s}");
+        }
+    }
+    let mut bad = jacket();
+    bad["mode"] = json!("preveiw");
+    assert!(
+        session
+            .call_tool("garment_spec", &bad)
+            .joined_text()
+            .contains("mode must")
+    );
+    assert_eq!(before, session.scene_summary());
+}
+#[test]
+fn reject_unsupported_or_unsafe_controls_instead_of_ignoring_them() {
+    let body = Body::of_avatar(&avatar()).unwrap();
+    for (field, val, problem) in [
+        ("kind", "dress", "jacket_fit"),
+        ("collar", "stand", "hood"),
+        ("fabric", "nylon", "woven"),
+        ("silhouette", "shift", "silhouette"),
+        ("sleeve_style", "set_in", "raglan"),
+    ] {
+        let mut v = jacket();
+        v[field] = json!(val);
+        v["jacket_fit"] = controls();
+        let spec: GarmentSpec = serde_json::from_value(v).unwrap();
+        let e = garment_spec::compile(&spec, &body, None).err().unwrap();
+        assert!(e.contains(problem), "{e}");
+    }
+    let mut v = jacket();
+    v["jacket_fit"] = json!({"hood_height_cm":400});
+    let spec: GarmentSpec = serde_json::from_value(v.clone()).unwrap();
+    assert!(garment_spec::compile(&spec, &body, None).is_err());
+    v["jacket_fit"] = json!({"hood_heigth_cm":36});
+    assert!(serde_json::from_value::<GarmentSpec>(v).is_err());
+}
+#[test]
+fn empty_controls_preserve_geometry_and_extra_drop_moves_both_cuffs() {
+    let body = Body::of_avatar(&avatar()).unwrap();
+    let draft = |v: Value| {
+        garment_spec::compile(&serde_json::from_value(v).unwrap(), &body, None)
+            .unwrap()
+            .template
+    };
+    let mut v = jacket();
+    let base = draft(v.clone());
+    v["jacket_fit"] = json!({});
+    assert_eq!(
+        serde_json::to_value(&base).unwrap(),
+        serde_json::to_value(draft(v.clone())).unwrap()
+    );
+    v["jacket_fit"] = json!({"sleeve_extra_cm":5.});
+    let longer = draft(v);
+    for side in ["right", "left"] {
+        let cuff_y = |t: &fashioncraft::garment::GarmentTemplate| {
+            t.panels
+                .iter()
+                .find(|p| p.id == format!("cuff-{side}"))
+                .unwrap()
+                .polygon
+                .as_ref()
+                .unwrap()
+                .points[0]
+                .y
+        };
+        assert!((cuff_y(&longer) - cuff_y(&base) - 0.05).abs() < 1e-8);
+    }
+}

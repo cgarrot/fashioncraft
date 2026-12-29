@@ -1,0 +1,44 @@
+# Measured jacket draft — pilot
+
+This workflow covers **material dimensions**, not automatic recognition, an original industrial pattern, or a verified visual match. Start with a flat jacket photograph and the physical length of a line visible in its plane. If you have no measured length, keep the proportions uncertain; do not infer centimetres from the avatar's height or the image resolution.
+
+## Mark references locally
+
+Open `evals/jacket-fit/measure.html` in a browser. Images stay in this page; no server or model is involved. Load a flat front view. Enter a known length, choose Scale reference and mark its endpoints. Mark a dimension with another pair of clicks. Use a separate calibration for the back. A registered candidate can be blended over either view, **only** when crop, scale, pose and aspect ratio agree. No alignment is inferred. A mannequin render is not a flat view.
+
+Export the sheet to preserve coordinates, scale and notes, not the images. Resolve a duplicate target by removing one measurement. Each length is a straight distance. Use a relaxed, unfolded cuff, not an obscured perspective view. A folded hood or gathered band may not give its material dimension; inspect and remove those targets if inappropriate. The opening marks are evidence for review, not automatic pocket or hardware commands.
+
+## Preview in the Assistant or headless MCP
+
+Ask Pi to call `preview_pattern` before `garment_spec`. Use the same `kind` and fields as for the final garment but **no mode**. The read-only preview returns `simulated:false`, `fit_verified:false`, `notes`, the requested jacket controls, flat back width between underarms (`flat_chest_cm`), per-panel anchor spans (not curve extrema), curved segment IDs, edge lengths and seam pairs in centimetres. The requested controls are not measurements. On non-jackets or a differently named back the chest value can be null. No geometry is installed, project history changed or solver started. A preview is not a successful build. Explicitly approve any subsequent replacement of existing work.
+
+`jacket_fit` is optional and only supported on jackets and aliases resolving to a jacket. Use the `spec` in `evals/jacket-fit/synthetic.json` for an example. The synthetic values are test inputs, **not estimates of a customer's size**. Omit `silhouette`, which is not a jacket ease control. Older specs with no controls keep their legacy geometry and visual zip. Invalid fields and unsupported combinations fail rather than changing the scene.
+
+| Control | Units and meaning |
+|---|---|
+| `chest_ease_cm` | 8–44 cm added to the **full** bust circumference for the block. The legacy block also uses a fraction of this for hip ease. |
+| `upper_arm_cm` | 32–64 cm horizontal span of the unfolded sleeve between underarm points, not a laid-flat closed sleeve. Subject to diagonal feasibility. |
+| `sleeve_extra_cm` | −6 to +16 cm change to sleeve drop; paired cuff placement follows. Not a measurement from side neck along the arm. |
+| `raglan_bow_cm` | 0–2 cm shell inset perpendicular to each diagonal at its midpoint, with complementary sleeve arc. |
+| `forearm_bow_cm` | 0–3 cm horizontal bow at each underarm edge midpoint; paired arcs retain matching lengths. |
+| `hood_height_cm`, `hood_back_extra_cm` | Hood base to crown 24–48 cm, extra reach of the two rear cubic controls 0–9 cm. This changes fullness, not the base sewing length. Two-panel hood only. |
+| `cuff_ratio`, `hem_ratio` | Rest band length divided by host length, 0.85–1 and 0.80–1 respectively; rib only. Reduced cuff ratio requires a knit. Not a physical elastic casing model. |
+| `zip_closed` | 0–1 fraction of the front seam from hem towards neck, with `front_opening: zip`. A 16 mm seam-bound track and slider replace the two fixed decorative paths. The tape follows the named boundary. Do not duplicate it with `add_trim`. This does not model two-way hardware. |
+
+Sleeve span, extra length and both bow controls require `sleeve_style: raglan` and `straps: long_sleeves`. A garment can satisfy these geometric constraints and still be infeasible on a body. Use the physical check separately.
+
+## Bounded search, outside the live project
+
+Copy `evals/jacket-fit/synthetic.json` outside the repository. Replace the targets with reviewed `targets_cm` from the sheet, set a sensible initial spec, and optionally pass an `avatar` OBJ path with its sidecar. Each target requires an explicit starting control. No session credentials or private assets are required for the synthetic case.
+
+```sh
+cargo run --locked -j 2 --example jacket_search -- evals/jacket-fit/synthetic.json
+# Opt in to at most three isolated CPU fitting trials:
+cargo run --locked -j 2 --example jacket_search -- evals/jacket-fit/synthetic.json --drape
+```
+
+The rest search tests up to 12 full pattern previews, proposing one bounded change at a time for the largest relative error. `flat_chest` changes chest ease, `hood_height` changes height, `flat_cuff` and `flat_hem_band` change band ratios. Optional pattern-only targets are `hood_crown` (crown seam arc length), `sleeve_span` (material width) and `sleeve_drop` (vertical extent of the sleeve piece excluding cuff). Do not measure the latter three as straight distances on a folded photograph. A draft error stops the search and is preserved in the trace. Search is local, not proof of optimality.
+
+`closest_rest_spec` minimizes mean absolute relative error on the supplied lengths only. It is not a fidelity score. Without `--drape`, `best_feasible_spec` is null. With it, try the three closest in order, until one passes the existing physical checks. Each starts from its own empty CPU session with a 5 s simulated cap and 120 s simulation wall cap. Keep no candidate if none qualifies. `applied` is always false and `visual_score` is always null. A passing physical trial still needs a matched front/back comparison and independent review. Return to the Assistant to preview a selected spec and explicitly request a build. No project is automatically saved or replaced.
+
+The observation sheet, search request and full visual evaluator have different schemas. A pair of length measurements cannot supply missing silhouettes, seam annotations, registration or evidence of physical validity required for a visual score.

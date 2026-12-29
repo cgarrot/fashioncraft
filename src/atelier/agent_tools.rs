@@ -119,6 +119,12 @@ impl Atelier {
                     })
                     .map(ToolResult::text)
             }
+            "preview_pattern" => {
+                serde_json::from_value::<fashioncraft::garment_spec::GarmentSpec>(args.clone())
+                    .map_err(|e| format!("The garment spec: {e}"))
+                    .and_then(|spec| self.preview_spec(&spec))
+                    .map(|v| ToolResult::json(&v))
+            }
             "garment_spec" => {
                 let mut fields = args.as_object().cloned().unwrap_or_default();
                 let mode = fields.remove("mode");
@@ -126,6 +132,13 @@ impl Atelier {
                     Value::Object(fields),
                 ) {
                     Err(e) => Err(format!("The garment spec: {e}")),
+                    Ok(_)
+                        if mode
+                            .as_ref()
+                            .is_some_and(|m| !matches!(m.as_str(), Some("add" | "replace"))) =>
+                    {
+                        Err("mode must be add or replace; use preview_pattern for a dry run".into())
+                    }
                     Ok(spec) => {
                         // Worn over what is there unless replacing is asked for.
                         let add = mode.as_ref().and_then(Value::as_str) != Some("replace")
