@@ -70,7 +70,11 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   with zip_closed (upper stop 0.5 to 1). Both are fractions from the hem including the rib band.
   Verify two_way_stops and both seam IDs front-center and front-center-lower. Do not add a
   second track or draw the lower slider. Each slider travels only on its own half. Do not infer
-  two sliders merely from two separate zips. For a side-seam zip or a functional pocket slit,
+  two sliders merely from two separate zips. For a hood with a raised zipped collar, use
+  hood_throat_cm with collar hood and both slider fields. Measure the rise from neckline to chin,
+  not from the bottom hem. The upper stop must reach the throat (1 for fully zipped). Check
+  hood height, brow projection, nape and the free face edge separately; do not stitch the face.
+  For a side-seam zip or a functional pocket slit,
   state what the draft cannot reproduce instead of silently substituting a central zip or a
   bright decorative stripe. Do not draw a substitute pocket zip without explicit approval.
   Keep each preview to one hypothesis, at most three previews. Fix ignored or infeasible fields

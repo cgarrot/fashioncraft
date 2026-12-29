@@ -24,11 +24,20 @@ pub struct JacketFit {
     pub hem_depth_cm: Option<f64>,
     pub cuff_depth_cm: Option<f64>,
     pub hood_face_extra_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hood_throat_cm: Option<f64>,
 }
 
 impl JacketFit {
-    fn fields(self) -> [(&'static str, Option<f64>, f64, f64, &'static str); 16] {
+    fn fields(self) -> [(&'static str, Option<f64>, f64, f64, &'static str); 17] {
         [
+            (
+                "hood_throat_cm",
+                self.hood_throat_cm,
+                4.,
+                14.,
+                "Raised front of a rounded hood, zipped from neckline towards chin. Requires hood and two sliders. Leave at least 23.5 cm above throat.",
+            ),
             (
                 "zip_bottom_open",
                 self.zip_bottom_open,
@@ -163,6 +172,13 @@ impl JacketFit {
         if self.zip_closed.is_some() && spec.front_opening != Some(super::FrontOpening::Zip) {
             return Err("jacket_fit.zip_closed requires front_opening zip".into());
         }
+        if self.hood_throat_cm.is_some()
+            && (spec.collar != Some(Collar::Hood) || self.zip_bottom_open.is_none())
+        {
+            return Err(
+                "hood_throat_cm requires collar hood and zip_bottom_open with zip_closed".into(),
+            );
+        }
         if self.zip_bottom_open.is_some()
             && (!self.zip_closed.is_some_and(|v| v >= 0.5)
                 || matches!(spec.hem_band, Some(HemBand::Waistband))
@@ -273,6 +289,16 @@ pub(super) fn split_zip(
             .ok_or("Missing zipper panel")?;
         crate::authoring::edge_length(poly, r.edge.as_deref().ok_or("Missing zipper edge")?)
     };
+    let throat = if t.seams.iter().any(|s| s.id == "hood-throat") {
+        Some(simple("hood-throat", "throat", "hood-right", "hood-left")?)
+    } else {
+        None
+    };
+    let rise = throat
+        .as_ref()
+        .map(|s| length(&s.a))
+        .transpose()?
+        .unwrap_or(0.);
     let body = length(&top.a)?;
     let hem = band
         .as_ref()
@@ -282,7 +308,15 @@ pub(super) fn split_zip(
     if !(body > hem && (length(&top.b)? - body).abs() < 1e-8) {
         return Err("Two-way zipper needs matching fronts longer than the band".into());
     }
-    let pivot = (body - hem) / (2. * body);
+    let pivot = (body + rise - hem) / (2. * body);
+    if !(0. < pivot && pivot < 1.) {
+        return Err("Zipper midpoint must fall on the jacket body".into());
+    }
+    if let Some(s) = &throat
+        && (length(&s.b)? - rise).abs() > 1e-8
+    {
+        return Err("Mismatched hood throat lengths".into());
+    }
     let mut lower = top.clone();
     lower.id = "front-center-lower".into();
     top.a.range = [pivot, 1.];
@@ -299,6 +333,15 @@ pub(super) fn split_zip(
         band.a.reversed = true;
         lower.a_tail.push(band.a);
         lower.b_tail.push(band.b);
+    }
+    if let Some(mut throat) = throat {
+        // Right throat runs chin to base; left runs base to chin. The B chain
+        // is reversed as a whole, so its throat must precede the shell.
+        t.seams.retain(|s| s.id != throat.id);
+        throat.a.reversed = true;
+        throat.b.reversed = true;
+        top.a_tail.push(throat.a);
+        top.b_tail.push(std::mem::replace(&mut top.b, throat.b));
     }
     let index = t
         .seams

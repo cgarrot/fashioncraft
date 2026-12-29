@@ -133,6 +133,90 @@ fn reject_unsupported_or_unsafe_controls_instead_of_ignoring_them() {
     assert!(serde_json::from_value::<GarmentSpec>(v).is_err());
 }
 #[test]
+fn raised_hood_zips_to_the_chin_without_stitching_the_face() {
+    use fashioncraft::garment::trims::{TrimKind, zipper_trims};
+    let body = Body::of_avatar(&avatar()).unwrap();
+    let mut v: Value =
+        serde_json::from_str(include_str!("../evals/jacket-fit/high-hood.json")).unwrap();
+    for dx in [-3., 3.] {
+        v["jacket_fit"]["zip_neck_offset_cm"] = json!(dx);
+        let spec: GarmentSpec = serde_json::from_value(v.clone()).unwrap();
+        let built = garment_spec::compile(&spec, &body, None).unwrap();
+        let t = &built.template;
+        let report = built.pattern_preview(&spec).unwrap();
+        let seam = t.seams.iter().find(|s| s.id == "front-center").unwrap();
+        assert_eq!(seam.a_tail[0].panel, "hood-right");
+        assert_eq!(seam.b.panel, "hood-left");
+        assert!(seam.reverse_b && seam.a_tail[0].reversed && seam.b.reversed);
+        assert!(!t.seams.iter().any(|s| {
+            s.id == "hood-throat"
+                || s.references()
+                    .any(|r| r.panel.starts_with("hood-") && r.edge.as_deref() == Some("face"))
+        }));
+        for id in [
+            "front-center",
+            "front-center-lower",
+            "hood-crown",
+            "hood-nape",
+            "hood-left-base",
+            "hood-right-base",
+        ] {
+            let row = report["seams"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["id"] == id)
+                .unwrap();
+            assert!(row["difference_cm"].as_f64().unwrap().abs() < 0.2, "{row}");
+        }
+        let trims = zipper_trims(t);
+        let slider = trims
+            .iter()
+            .find(|x| x.id == "zipper-front-center-slider")
+            .unwrap();
+        assert_eq!(slider.panel_id, "hood-right");
+        let TrimKind::Button { center_m, .. } = slider.kind else {
+            panic!("expected a slider")
+        };
+        let hood = t
+            .panels
+            .iter()
+            .find(|p| p.id == slider.panel_id)
+            .unwrap()
+            .polygon
+            .as_ref()
+            .unwrap();
+        let base = hood.named_boundary("base").unwrap();
+        assert!((base[0].y - center_m.y - 0.1).abs() < 1e-8);
+        let face = hood.named_boundary("face").unwrap();
+        assert!(face.iter().any(|p| p.distance(center_m) < 1e-8));
+        let compiled = t.compile().unwrap();
+        let length = |id: &str| {
+            compiled
+                .seams
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .samples
+                .iter()
+                .map(|p| p.weight_m)
+                .sum::<f64>()
+        };
+        assert!((length("front-center") - length("front-center-lower")).abs() < 1e-8);
+    }
+    for (field, val) in [
+        ("hood_height_cm", json!(30)),
+        ("hood_throat_cm", json!(16)),
+        ("zip_bottom_open", Value::Null),
+    ] {
+        let mut bad = v.clone();
+        bad["jacket_fit"][field] = val;
+        let spec: GarmentSpec = serde_json::from_value(bad).unwrap();
+        assert!(garment_spec::compile(&spec, &body, None).is_err());
+    }
+}
+
+#[test]
 fn two_sliders_sew_only_the_middle_including_the_band() {
     use fashioncraft::garment::{
         GarmentTemplate,

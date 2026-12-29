@@ -46,6 +46,10 @@ For a two-way opening set `front_opening: "zip"`, `jacket_fit.zip_closed` (upper
 
 The draft splits the two material boundaries at the same physical station and uses two standard seam zippers. `front-center` runs from the midpoint to the neck and `front-center-lower` from the midpoint to the hem, continuing over both ends of a rib band instead of sewing the band permanently shut. In the seam editor each control is local: 0 at the midpoint and 1 at its outer stop. Each slider stays on its own half, so they cannot both move above or below the middle. At 0.5/0.5 both meet; neither seam supplies stitches. This models sewn intervals, not slider collisions, tooth meshes or a moving hardware simulation. Existing templates do not change.
 
+## Raised zipped hood
+
+`evals/jacket-fit/high-hood.json` is a synthetic `garment_spec` input. With `collar: hood` and both zipper controls, `jacket_fit.hood_throat_cm` (4–14 cm) adds a zipped rise from the neckline towards the chin. Set the upper slider to 1 to close the collar fully. The two tape lengths remain equal even with a lateral neck offset. The full zipper midpoint now includes both the throat and the hem band. The hood has an independent curved nape, rounded crown and forward brow. The face remains free. Hood height is still measured from the base, not from the top of the zipper. Leave at least 23.5 cm of vertical pattern space above the throat; this is a drafting guard, not measured head clearance. No stiffened brim, lining or drawcord is simulated. Without this option, existing hood outlines remain unchanged.
+
 ## Bounded search, outside the live project
 
 Copy `evals/jacket-fit/synthetic.json` outside the repository. Replace the targets with reviewed `targets_cm` from the sheet, set a sensible initial spec, and optionally pass an `avatar` OBJ path with its sidecar. Each target requires an explicit starting control. `zip_neck_offset` requires explicit `zip_neck_offset_cm` and `zip_closed`. Unlike positive lengths, its signed error is normalized by 6 cm, including when targeting zero. No session credentials or private assets are required for the synthetic case.

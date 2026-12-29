@@ -1840,21 +1840,55 @@ fn hood(
     let r_pt = DVec2::new(x(l), 0.);
     let t_pt = DVec2::new(x(k), -a);
     // Reversed into positive area: F → T (face) → R (crown) → F (base).
-    let right = vec![
-        curved(
-            f_pt,
-            "face",
-            DVec2::new(x(-0.10 * l - face_extra), -0.24 * a),
-            DVec2::new(x(0.12 * l - face_extra), -0.98 * a),
-        ),
-        curved(
-            t_pt,
-            "crown",
-            DVec2::new(x(0.84 * l + extra), -a),
-            DVec2::new(x(1.17 * l + extra), -0.57 * a),
-        ),
-        seg(r_pt.x, r_pt.y, "base"),
-    ];
+    let throat = fit.hood_throat_cm.map(|cm| cm / 100.);
+    let right = if let Some(rise) = throat {
+        // Unlike the basic hood, the two fronts meet above the neckline. The
+        // face opening starts at the top stop and ends at the forward brow.
+        if a - rise < 0.235 {
+            return Err("Leave at least 23.5 cm above hood_throat_cm for the face opening".into());
+        }
+        let chin = f_pt + DVec2::new(0.018, -rise);
+        let brow = DVec2::new(x(0.10 * l - face_extra), -a);
+        let rear = DVec2::new(r_pt.x - extra, -0.55 * a);
+        vec![
+            seg(f_pt.x, f_pt.y, "throat"),
+            curved(
+                chin,
+                "face",
+                chin + DVec2::new(-0.035, -0.27 * (a - rise)),
+                brow + DVec2::new(0.018, 0.28 * (a - rise)),
+            ),
+            curved(
+                brow,
+                "crown",
+                DVec2::new(brow.x - 0.58 * (brow.x - rear.x), -a),
+                DVec2::new(rear.x, -0.96 * a),
+            ),
+            curved(
+                rear,
+                "nape",
+                DVec2::new(rear.x, -0.32 * a),
+                DVec2::new(r_pt.x, -0.13 * a),
+            ),
+            seg(r_pt.x, r_pt.y, "base"),
+        ]
+    } else {
+        vec![
+            curved(
+                f_pt,
+                "face",
+                DVec2::new(x(-0.10 * l - face_extra), -0.24 * a),
+                DVec2::new(x(0.12 * l - face_extra), -0.98 * a),
+            ),
+            curved(
+                t_pt,
+                "crown",
+                DVec2::new(x(0.84 * l + extra), -a),
+                DVec2::new(x(1.17 * l + extra), -0.57 * a),
+            ),
+            seg(r_pt.x, r_pt.y, "base"),
+        ]
+    };
     let area = style::signed_area(&style::ring(&right));
     let right = if area < 0. {
         mirror_path(&right, right[0].at)
@@ -1910,8 +1944,21 @@ fn hood(
                 .iter()
                 .position(|s| s.name == "face")
                 .ok_or("Hood face missing")?;
+            let face_start = if throat.is_some() {
+                // Move both ends of the throat together to preserve the two tape lengths.
+                let other = (face + 1) % outline.len();
+                let chin = if outline[face].at.y > outline[other].at.y {
+                    face
+                } else {
+                    other
+                };
+                outline[chin].at.x += delta;
+                chin
+            } else {
+                front
+            };
             if let Some(handles) = &mut outline[face].bend {
-                handles[usize::from(face != front)].x += delta;
+                handles[usize::from(face != face_start)].x += delta;
             }
         }
         // Placed by its own placement, its outline in its frame's positive quarter.
@@ -1968,6 +2015,18 @@ fn hood(
             !front_to_back,
             true,
         );
+    }
+    if throat.is_some() {
+        sew_pair(d, "hood-nape", "hood-right", "hood-left", "nape", "nape");
+        d.sew(
+            "hood-throat",
+            vec![r("hood-right", "throat")],
+            vec![r("hood-left", "throat")],
+            true,
+            false,
+        );
+        d.built
+            .push("a raised zipped throat and rounded hood with a forward brow".into());
     }
     sew_pair(d, "hood-crown", "hood-right", "hood-left", "crown", "crown");
     Ok(())
