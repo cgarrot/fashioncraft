@@ -2,6 +2,15 @@ use fashioncraft::agent_headless::{HeadlessOptions, HeadlessSession, default_ava
 use serde_json::{Value, json};
 
 #[test]
+fn walk_seams_accepts_the_same_closed_spec_as_preview() {
+    let tools = fashioncraft::agent::tools();
+    let schema = |name: &str| &tools.iter().find(|t| t.name == name).unwrap().input_schema;
+    assert_eq!(schema("walk_seams"), schema("preview_pattern"));
+    assert_eq!(schema("walk_seams")["additionalProperties"], false);
+    assert!(schema("walk_seams")["properties"]["jacket_fit"].is_object());
+}
+
+#[test]
 fn mirrored_hood_stitches_brow_to_brow_and_nape_to_nape() {
     use fashioncraft::{
         avatar::SurfaceMesh,

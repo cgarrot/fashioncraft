@@ -477,7 +477,8 @@ pub fn tools() -> Vec<Tool> {
         tool(
             "walk_seams",
             "Read-only rest sewing graph and arc length audit. Pass the same fields as preview_pattern (kind required), no mode. Lists intentional ease separately. No simulation.",
-            json!({"type":"object","properties":{"kind":{"type":"string"}},"required":["kind"],"additionalProperties":true}),false,
+            object(crate::garment_spec::schema_properties(), &["kind"]),
+            false,
         ),
         tool(
             "optimize_candidate",
