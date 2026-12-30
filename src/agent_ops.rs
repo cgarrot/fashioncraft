@@ -25,6 +25,74 @@ pub const CLOSED_GAP_M: f64 = 0.006;
 /// are reported: the longer one gathers or the seam pulls.
 pub const LENGTH_MISMATCH_M: f64 = 0.005;
 
+/// An avatar replacement invalidates the drape, not the user's draft. A successful
+/// replacement does not imply the old arrangement fits the new surface.
+pub fn made_avatar_response(settings: Value, problem: Option<String>) -> Value {
+    json!({
+        "made": true, "settings": settings, "simulated": false,
+        "placement_blocked": problem.is_some(), "start_problem": problem,
+        "note": if problem.is_some() {
+            "Body installed; old placement intersects. Inspect scene_summary(full:true) and piece_detail. Resize the existing pattern with edit FitPieces if requested, then check placement before simulating. Do not redraft or reset automatically."
+        } else {
+            "Body installed and drape reset. Check measurements and simulate again to verify fit."
+        }
+    })
+}
+
+/// Restrict automatic initial separation on a previously blocked scene to a requested
+/// resize. Never turn an empty scope into a whole-garment rearrangement.
+pub fn fit_targets(command: &Command) -> Vec<String> {
+    let Command::FitPieces { scales } = command else {
+        return Vec::new();
+    };
+    scales.iter().map(|(id, _)| id.clone()).collect()
+}
+
+/// No automatic recovery on a previously blocked project with user constraints.
+pub fn can_separate_refit(t: &GarmentTemplate) -> bool {
+    t.pin_targets.is_empty()
+        && t.frozen_panels.is_empty()
+        && t.deactivated_panels.is_empty()
+        && t.solidified_panels.is_empty()
+        && t.locked_panels.is_empty()
+        && t.tacks.is_empty()
+        && t.panels
+            .iter()
+            .all(|p| p.pins.is_empty() && p.pin_points.is_empty())
+}
+
+pub fn edit_feedback(op: &str, status: &str, problem: Option<String>, separated: bool) -> String {
+    if let Some(problem) = problem {
+        return format!(
+            "{op} applied (undoable), but simulation is still blocked: {problem}. Do not repeat this edit. Inspect the named pieces and adjust only their 3D placement before simulating."
+        );
+    }
+    if separated {
+        return format!(
+            "{op} applied (undoable). Initial 3D placement separated. Simulate to verify fit; placement alone is not a drape."
+        );
+    }
+    format!("{op} applied (undoable). {status}")
+}
+
+#[test]
+fn blocked_refit_is_not_reported_as_ready_or_undone() {
+    let issue = Some("sleeve touches avatar".to_owned());
+    let made = made_avatar_response(json!({}), issue.clone());
+    assert_eq!(made["placement_blocked"], true);
+    assert_eq!(made["simulated"], false);
+    let msg = edit_feedback("FitPieces", "ready to simulate", issue, false);
+    assert!(msg.contains("applied") && msg.contains("sleeve touches avatar"));
+    assert!(!msg.contains("ready to simulate"));
+    assert!(edit_feedback("FitPieces", "blocked", None, true).contains("separated"));
+    assert_eq!(
+        fit_targets(&Command::FitPieces {
+            scales: vec![("front".into(), DVec2::ONE)]
+        }),
+        ["front"]
+    );
+}
+
 /// Metres as centimetres, to the millimetre.
 pub fn cm(m: f64) -> f64 {
     (m * 1000.).round() / 10.
@@ -575,6 +643,9 @@ pub fn piece_detail(template: &GarmentTemplate, key: &str) -> Result<Value, Stri
             "position_cm": [cm(p.placement.translation.x), cm(p.placement.translation.y), cm(p.placement.translation.z)],
             "rotation_degrees": [p.placement.rotation_degrees.x, p.placement.rotation_degrees.y, p.placement.rotation_degrees.z],
             "wrapped_around_body": template.panel_wraps.contains_key(&p.id),
+            // Rounded display coordinates cannot reproduce an existing tapered sleeve wrap.
+            "arrange_fields": {"panel": p.id, "placement": p.placement, "wrap": template.panel_wraps.get(&p.id)},
+            "arrange_units": "edit Arrange: translation and wrap lengths in metres, rotation in degrees; preserve wrap unless deliberately changing it",
         },
         "mirrored_with": template.mirror_links.iter().find_map(|l| {
             if l.a == p.id { Some(l.b.clone()) } else if l.b == p.id { Some(l.a.clone()) } else { None }
@@ -1357,6 +1428,68 @@ mod tests {
     fn length(t: &GarmentTemplate, piece: &str, edge: &str) -> f64 {
         let p = t.panels.iter().find(|p| p.id == piece).unwrap();
         authoring::edge_length(p.polygon.as_ref().unwrap(), edge).unwrap()
+    }
+
+    #[test]
+    fn refit_recovery_respects_locks_and_does_not_target_arbitrary_edits() {
+        let mut t = shirt();
+        for p in &mut t.panels {
+            p.pins.clear();
+        }
+        use crate::garment::template::{Corner, Tack, TackPoint};
+        assert!(can_separate_refit(&t));
+        t.panels[0].pin_points.push(DVec2::new(0.1, 0.1));
+        assert!(!can_separate_refit(&t));
+        t.panels[0].pin_points.clear();
+        t.panels[1].pins.push(Corner::TopLeft);
+        assert!(!can_separate_refit(&t));
+        t.panels[1].pins.clear();
+        let point = |i: usize| TackPoint {
+            panel: t.panels[i].id.clone(),
+            uv: DVec2::splat(0.1),
+        };
+        t.tacks.push(Tack {
+            id: "join".into(),
+            a: point(0),
+            b: point(1),
+        });
+        assert!(!can_separate_refit(&t));
+        t.tacks.clear();
+        assert!(can_separate_refit(&t));
+        t.locked_panels.insert(t.panels[0].id.clone());
+        assert!(!can_separate_refit(&t));
+        let cmd = plan(
+            &t,
+            "move_points",
+            &json!({"piece":t.panels[1].id,"points":[0],"dx_cm":0.1}),
+        )
+        .unwrap()
+        .command;
+        assert!(fit_targets(&cmd).is_empty());
+    }
+
+    #[test]
+    fn piece_detail_round_trips_arrange_fields_without_rounding() {
+        let mut t = shirt();
+        let id = t.panels[0].id.clone();
+        t.panels[0].placement.translation.z = 0.12345678;
+        let wrap =
+            json!({"axis_x_m":0.21,"radius_m":0.102,"max_angle_degrees":136.0,"taper_per_m":0.25});
+        t.panel_wraps
+            .insert(id.clone(), serde_json::from_value(wrap).unwrap());
+        let detail = piece_detail(&t, &id).unwrap();
+        let fields = &detail["placement"]["arrange_fields"];
+        let Command::Arrange {
+            panel,
+            placement,
+            wrap,
+        } = crate::agent_edit::parse("Arrange", fields).unwrap()
+        else {
+            panic!("expected Arrange")
+        };
+        assert_eq!(panel, id);
+        assert_eq!(placement.translation, t.panels[0].placement.translation);
+        assert_eq!(wrap.unwrap().taper_per_m, Some(0.25));
     }
 
     #[test]

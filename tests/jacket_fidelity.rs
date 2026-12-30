@@ -20,6 +20,112 @@ fn preview(session: &mut HeadlessSession, spec: Value) -> Value {
     serde_json::from_str(&r.joined_text()).unwrap_or_else(|_| panic!("{}", r.joined_text()))
 }
 #[test]
+fn extended_raglan_follows_the_wrist_without_shifting_the_shoulder() {
+    let body = Body::of_avatar(&avatar()).unwrap();
+    let mesh = fashioncraft::avatar::SurfaceMesh::load_obj(&avatar()).unwrap();
+    let draft = |extra: f64| {
+        let mut v: Value =
+            serde_json::from_str(include_str!("../evals/jacket-fit/paf-p.json")).unwrap();
+        v["jacket_fit"]["sleeve_extra_cm"] = json!(extra);
+        garment_spec::compile(
+            &serde_json::from_value(v).unwrap(),
+            &body,
+            Some(&mesh.vertices),
+        )
+        .unwrap()
+        .template
+    };
+    let base = draft(0.);
+    let longer = draft(13.);
+    for (k, side) in ["right", "left"].iter().enumerate() {
+        let id = format!("cuff-{side}");
+        let cuff = |t: &fashioncraft::garment::GarmentTemplate| {
+            let p = t.panels.iter().find(|p| p.id == id).unwrap();
+            let [joint, _] = body.arms[k];
+            let axis = p.placement.rotation() * glam::DVec3::NEG_Y;
+            (
+                p.pattern.height,
+                (p.placement.translation - joint).dot(axis),
+                axis,
+            )
+        };
+        let (y0, start0, a0) = cuff(&base);
+        let (y1, start1, a1) = cuff(&longer);
+        assert!(a0.z.abs() < 1e-8);
+        assert!(a1.z * (body.wrists[k].z - body.arms[k][0].z) > 0.);
+        // Aiming just at the wrist misses the forward thumb on this mannequin.
+        assert!(a1.z > 0.04 && a1.z < 0.08, "{a1:?}");
+        let wrap = &longer.panel_wraps[&format!("sleeve-{side}")];
+        let p = longer.panels.iter().find(|p| p.id == id).unwrap();
+        let top = p
+            .placement
+            .transform(glam::DVec3::new(wrap.axis_x_m, 0., -wrap.radius_m));
+        assert!((top - body.arms[k][0] - a1 * start1).length() < 0.15);
+        assert!((y1 - y0 - 0.13).abs() < 1e-8);
+        assert!((start1 - start0).abs() < 1e-8);
+    }
+}
+
+#[test]
+fn separate_stretch_bands_do_not_narrow_the_woven_shell() {
+    let body = Body::of_avatar(&avatar()).unwrap();
+    let draft = |v: Value| garment_spec::compile(&serde_json::from_value(v).unwrap(), &body, None);
+    let p: Value = serde_json::from_str(include_str!("../evals/jacket-fit/paf-p.json")).unwrap();
+    let r: Value = serde_json::from_str(include_str!("../evals/jacket-fit/paf-r.json")).unwrap();
+    let before = draft(p.clone()).unwrap().template;
+    let after = draft(r.clone()).unwrap().template;
+    assert_eq!(after.fabrics.len(), before.fabrics.len() + 1);
+    assert_eq!(after.panels.len(), before.panels.len());
+    assert_eq!(
+        after
+            .panels
+            .iter()
+            .filter(|p| p.fabric == "wrist-knit")
+            .count(),
+        2
+    );
+    for (a, b) in before.panels.iter().zip(&after.panels) {
+        assert_eq!(a.id, b.id);
+        if a.id.starts_with("cuff-") {
+            assert_eq!(a.fabric, "nylon");
+            assert_eq!(b.fabric, "wrist-knit");
+            let free = |p: &fashioncraft::garment::template::Panel| {
+                fashioncraft::authoring::edge_length(p.polygon.as_ref().unwrap(), "free").unwrap()
+            };
+            assert!((free(b) / free(a) - 0.85).abs() < 1e-8);
+            let join = after
+                .seams
+                .iter()
+                .find(|s| s.id == format!("{}-attach", a.id))
+                .unwrap();
+            assert!(join.allow_ease);
+        } else {
+            // Packing the narrower bands can shift later pieces on the board only.
+            let mut expected = a.clone();
+            expected.layout_2d = b.layout_2d;
+            assert_eq!(
+                serde_json::to_value(expected).unwrap(),
+                serde_json::to_value(b).unwrap()
+            );
+        }
+    }
+    let loaded: fashioncraft::garment::GarmentTemplate =
+        serde_json::from_slice(&serde_json::to_vec(&after).unwrap()).unwrap();
+    loaded.compile().unwrap();
+    for field in ["cuff_ratio", "stretch_cuffs"] {
+        let mut v = r.clone();
+        v["jacket_fit"].as_object_mut().unwrap().remove(field);
+        assert!(draft(v).is_err());
+    }
+    let mut v = p;
+    v["jacket_fit"]["stretch_cuffs"] = json!(false);
+    assert_eq!(
+        serde_json::to_value(draft(v).unwrap().template).unwrap(),
+        serde_json::to_value(before).unwrap()
+    );
+}
+
+#[test]
 fn the_zip_follows_the_seam_without_locking_the_front_panels() {
     use fashioncraft::garment::trims::{TrimKind, zipper_trims};
     let body = Body::of_avatar(&avatar()).unwrap();
@@ -213,6 +319,187 @@ fn raised_hood_zips_to_the_chin_without_stitching_the_face() {
         bad["jacket_fit"][field] = val;
         let spec: GarmentSpec = serde_json::from_value(bad).unwrap();
         assert!(garment_spec::compile(&spec, &body, None).is_err());
+    }
+}
+
+fn paf_hood() -> Value {
+    serde_json::from_str(include_str!("../evals/jacket-fit/paf-hood.json")).unwrap()
+}
+
+#[test]
+fn paf_hood_leaves_the_whole_opening_free_and_measures_curve_extrema() {
+    use fashioncraft::{agent_ops::cm, garment::curves::cubic};
+    use glam::DVec2;
+    let body = Body::of_avatar(&avatar()).unwrap();
+    let mut v = paf_hood();
+    for dx in [-3., 3.] {
+        v["jacket_fit"]["zip_neck_offset_cm"] = json!(dx);
+        let spec: GarmentSpec = serde_json::from_value(v.clone()).unwrap();
+        let built = garment_spec::compile(&spec, &body, None).unwrap();
+        let report = built.pattern_preview(&spec).unwrap();
+        let t = &built.template;
+        let compiled = t.compile().unwrap();
+        assert_eq!(t.seam_zippers.len(), 2);
+        assert!(!t.seams.iter().any(|s| s.references().any(|r| {
+            r.panel.starts_with("hood-") && matches!(r.edge.as_deref(), Some("face" | "throat"))
+        })));
+        for id in [
+            "front-center",
+            "front-center-lower",
+            "hood-crown",
+            "hood-nape",
+            "hood-left-base",
+            "hood-right-base",
+        ] {
+            let row = report["seams"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["id"] == id)
+                .unwrap();
+            assert_eq!(row["difference_cm"], 0., "{row}");
+            if matches!(id, "hood-crown" | "hood-nape") {
+                // Opposite winding: pair brow with brow, not with the nape.
+                assert_eq!(row["reversed"], true, "{row}");
+            }
+        }
+        let sewn = |id: &str| {
+            compiled
+                .seams
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .samples
+                .iter()
+                .map(|p| p.weight_m)
+                .sum::<f64>()
+        };
+        assert!((sewn("front-center") - sewn("front-center-lower")).abs() < 1e-8);
+        for id in ["hood-left", "hood-right"] {
+            let hood = t
+                .panels
+                .iter()
+                .find(|p| p.id == id)
+                .unwrap()
+                .polygon
+                .as_ref()
+                .unwrap();
+            let mut lo = DVec2::splat(f64::INFINITY);
+            let mut hi = DVec2::splat(f64::NEG_INFINITY);
+            for (i, edge) in hood.edges.iter().enumerate() {
+                let a = hood.points[i];
+                let b = hood.points[(i + 1) % hood.points.len()];
+                let [u, v] = hood.curves.get(edge).copied().unwrap_or([a, b]);
+                for j in 0..=2000 {
+                    let p = cubic([a, u, v, b], j as f64 / 2000.);
+                    lo = lo.min(p);
+                    hi = hi.max(p);
+                }
+            }
+            let panel = &report["panels"][id];
+            assert_eq!(
+                panel["true_span_cm"],
+                json!([cm(hi.x - lo.x), cm(hi.y - lo.y)])
+            );
+            assert!(
+                panel["true_span_cm"][0].as_f64().unwrap()
+                    > panel["anchor_span_cm"][0].as_f64().unwrap()
+            );
+            assert_eq!(panel["true_span_cm"], json!([34., 41.]));
+        }
+    }
+}
+
+#[test]
+fn brow_and_upper_crown_are_independent_and_zero_preserves_the_zipped_hood() {
+    use fashioncraft::garment::curves::cubic;
+    let body = Body::of_avatar(&avatar()).unwrap();
+    let draft = |v: Value| {
+        garment_spec::compile(&serde_json::from_value(v).unwrap(), &body, None)
+            .unwrap()
+            .template
+    };
+    let mut legacy: Value =
+        serde_json::from_str(include_str!("../evals/jacket-fit/high-hood.json")).unwrap();
+    let original = draft(legacy.clone());
+    legacy["jacket_fit"]["hood_brow_extra_cm"] = json!(0);
+    legacy["jacket_fit"]["hood_crown_extra_cm"] = json!(0);
+    legacy["jacket_fit"]["hood_open_throat"] = json!(false);
+    assert_eq!(
+        serde_json::to_value(original).unwrap(),
+        serde_json::to_value(draft(legacy)).unwrap()
+    );
+
+    let profile = |brow: f64, rear: f64| {
+        let mut v = paf_hood();
+        v["jacket_fit"]["hood_brow_extra_cm"] = json!(brow);
+        v["jacket_fit"]["hood_crown_extra_cm"] = json!(rear);
+        let t = draft(v);
+        let hood = t
+            .panels
+            .iter()
+            .find(|p| p.id == "hood-right")
+            .unwrap()
+            .polygon
+            .as_ref()
+            .unwrap();
+        let base = hood.named_boundary("base").unwrap();
+        let origin = base[0].min(base[1]);
+        let i = hood.edges.iter().position(|e| e == "crown").unwrap();
+        let [u, v] = hood.curves["crown"];
+        let mut curve = [
+            hood.points[i],
+            u,
+            v,
+            hood.points[(i + 1) % hood.points.len()],
+        ];
+        if curve[0].y > curve[3].y {
+            curve.reverse();
+        }
+        [0., 0.8, 1.].map(|t| cubic(curve, t).x - origin.x)
+    };
+    let base = profile(0., 0.);
+    let forward = profile(8., 0.);
+    let deeper = profile(0., 6.);
+    assert!((forward[0] - base[0] - 0.08).abs() < 1e-9);
+    assert!((forward[2] - base[2]).abs() < 1e-9);
+    assert!((deeper[0] - base[0]).abs() < 1e-9);
+    assert!((deeper[1] - base[1] + 0.06).abs() < 1e-9);
+}
+
+#[test]
+fn profile_controls_require_a_raised_hood_and_respect_schema_bounds() {
+    let body = Body::of_avatar(&avatar()).unwrap();
+    let properties = &garment_spec::schema_properties()["jacket_fit"]["properties"];
+    assert_eq!(properties["hood_open_throat"]["type"], "boolean");
+    for (field, max) in [("hood_brow_extra_cm", 8.), ("hood_crown_extra_cm", 6.)] {
+        assert_eq!(properties[field]["maximum"], max);
+        for bad in [-0.01, max + 0.01] {
+            let mut v = paf_hood();
+            v["jacket_fit"][field] = json!(bad);
+            let spec: GarmentSpec = serde_json::from_value(v).unwrap();
+            assert!(
+                garment_spec::compile(&spec, &body, None)
+                    .err()
+                    .unwrap()
+                    .contains(field)
+            );
+        }
+    }
+    for field in [
+        "hood_brow_extra_cm",
+        "hood_crown_extra_cm",
+        "hood_open_throat",
+    ] {
+        let mut v = jacket();
+        v["jacket_fit"] = json!({ (field): paf_hood()["jacket_fit"][field] });
+        let spec: GarmentSpec = serde_json::from_value(v).unwrap();
+        assert!(
+            garment_spec::compile(&spec, &body, None)
+                .err()
+                .unwrap()
+                .contains("hood_throat_cm")
+        );
     }
 }
 

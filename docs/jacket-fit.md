@@ -10,7 +10,7 @@ Export the sheet to preserve coordinates, scale and notes, not the images. Resol
 
 ## Preview in the Assistant or headless MCP
 
-Ask Pi to call `preview_pattern` before `garment_spec`. Use the same `kind` and fields as for the final garment but **no mode**. The read-only preview returns `simulated:false`, `fit_verified:false`, `notes`, the requested jacket controls, flat back width between underarms (`flat_chest_cm`), per-panel anchor spans (not curve extrema), curved segment IDs, edge lengths and seam pairs in centimetres. The requested controls are not measurements. On non-jackets or a differently named back the chest value can be null. No geometry is installed, project history changed or solver started. A preview is not a successful build. Explicitly approve any subsequent replacement of existing work.
+Ask Pi to call `preview_pattern` before `garment_spec`. Use the same `kind` and fields as for the final garment but **no mode**. The read-only preview returns `simulated:false`, `fit_verified:false`, `notes`, the requested jacket controls, flat back width between underarms (`flat_chest_cm`), per-panel spans (`anchor_span_cm` for anchors and `true_span_cm` for the outer contour including cubic extrema, both `[width, height]` rounded to the nearest millimetre), curved segment IDs, edge lengths and seam pairs in centimetres. The requested controls are not measurements. On non-jackets or a differently named back the chest value can be null. No geometry is installed, project history changed or solver started. A preview is not a successful build. Explicitly approve any subsequent replacement of existing work.
 
 `jacket_fit` is optional and only supported on jackets and aliases resolving to a jacket. Use the `spec` in `evals/jacket-fit/synthetic.json` for an example. The synthetic values are test inputs, **not estimates of a customer's size**. Omit `silhouette`, which is not a jacket ease control. Older specs with no controls keep their legacy geometry and visual zip. Invalid fields and unsupported combinations fail rather than changing the scene.
 
@@ -23,6 +23,7 @@ Ask Pi to call `preview_pattern` before `garment_spec`. Use the same `kind` and 
 | `forearm_bow_cm` | 0–3 cm horizontal bow at each underarm edge midpoint; paired arcs retain matching lengths. |
 | `hood_height_cm`, `hood_back_extra_cm` | Hood base to crown 24–48 cm, extra reach of the two rear cubic controls 0–9 cm. This changes fullness, not the base sewing length. Two-panel hood only. |
 | `cuff_ratio`, `hem_ratio` | Rest band length divided by host length, 0.85–1 and 0.80–1 respectively; rib only. Reduced cuff ratio requires a knit. Not a physical elastic casing model. |
+| `stretch_cuffs` | Opt into two separate wrist bands sharing the approximate `stretch` knit preset (`wrist-knit`), including on woven jackets. Requires long raglan sleeves, `cuffs: rib` and an explicit `cuff_ratio`. Does not change the shell material. Omit or set false for legacy bands. An eased attachment does not guarantee gathering, hand passage or a clean drape. |
 | `zip_closed` | 0–1 fraction of the front seam from hem towards neck, with `front_opening: zip`. A 16 mm seam-bound track and slider replace the two fixed decorative paths. The tape follows the named boundary. Do not duplicate it with `add_trim`. By default this is a single slider on the shell. See `zip_bottom_open` for two sliders. |
 
 Sleeve span, extra length and both bow controls require `sleeve_style: raglan` and `straps: long_sleeves`. A garment can satisfy these geometric constraints and still be infeasible on a body. Use the physical check separately.
@@ -36,7 +37,7 @@ Sleeve span, extra length and both bow controls require `sleeve_style: raglan` a
 | `zip_neck_offset_cm` | −6 to +6 cm, subject to at least 1.2 cm horizontal neck span on each side. Negative = image left in unmirrored front view (wearer's right). Requires `zip_closed`, zip front and hood or no collar. Preview returns the actual displacement in the top-level field of the same name. |
 | `hem_depth_cm`, `cuff_depth_cm` | Rib depth 1.5–7 cm and 2–8 cm respectively, subject to available sleeve length. |
 | `back_hem_ratio` | 0.80–1, overrides `hem_ratio` for the back only. Try front 1 and back 0.86 to gather only the back. |
-| `hood_face_extra_cm` | 0–5 cm forward displacement of the two face handles, not the crown or base. |
+| `hood_face_extra_cm` | 0–5 cm forward displacement of the two face handles on a basic hood. On a raised hood it advances the brow and upper face handle and adjusts the first crown handle. The base is unchanged. |
 
 On the calibrated, unmirrored front, mark the garment axis **from hem to neck**, then mark the main zip in the same direction. The worksheet projects the zip onto the axis perpendicular, correcting for image roll. It refuses to export when the bottom stop is more than 1 cm off the marked axis, the direction is reversed or the offset exceeds the supported range. The offset controls a straight opening on the torso, not a side seam or a functional internal pocket. Never substitute a decorative zip for an unsupported opening. Confirm the geometry and actual drape separately.
 
@@ -49,6 +50,18 @@ The draft splits the two material boundaries at the same physical station and us
 ## Raised zipped hood
 
 `evals/jacket-fit/high-hood.json` is a synthetic `garment_spec` input. With `collar: hood` and both zipper controls, `jacket_fit.hood_throat_cm` (4–14 cm) adds a zipped rise from the neckline towards the chin. Set the upper slider to 1 to close the collar fully. The two tape lengths remain equal even with a lateral neck offset. The full zipper midpoint now includes both the throat and the hem band. The hood has an independent curved nape, rounded crown and forward brow. The face remains free. Hood height is still measured from the base, not from the top of the zipper. Leave at least 23.5 cm of vertical pattern space above the throat; this is a drafting guard, not measured head clearance. No stiffened brim, lining or drawcord is simulated. Without this option, existing hood outlines remain unchanged.
+
+## PAF hood profile trial
+
+`evals/jacket-fit/paf-hood.json` is a single `preview_pattern` or `garment_spec` input, not a search request or a measured replica. It uses a 41 cm hood, 5 cm throat rise, 4 cm face and 2 cm back adjustments, and the following optional `jacket_fit` fields. Each requires `hood_throat_cm` and its two-way zip setup.
+
+| Field | Range and effect | Trial |
+|---|---|---|
+| `hood_brow_extra_cm` | 0–8 cm extra forward displacement of the brow and upper face handle, without moving the nape or chin. | 4 |
+| `hood_crown_extra_cm` | 0–6 cm peak rearward displacement on the crown at Bézier parameter 0.8 from the brow. The added depth tapers smoothly into the nape and vanishes at the neckline. It is not a seam length or a head-to-cloth gap. | 4 |
+| `hood_open_throat` | Boolean, default `false`. When `true`, the zipper stops at the neckline. The throat and face edges stay unsewn even with the upper slider at 1. The zipper midpoint excludes the throat. | `true` |
+
+On the bundled MakeHuman mannequin the trial's `hood-right` preview measures 34.0 × 41.0 cm over the contour versus 33.4 × 41.0 cm between anchors. The two 44.9 cm crown arcs match; the 17.7 and 22.6 cm bases each match their own neck chain to preview precision. These are flat measurements, not evidence that the earlier 7 mm crown gap has closed or that the jacket matches a photograph. Check the drape and seam gaps separately.
 
 ## Bounded search, outside the live project
 

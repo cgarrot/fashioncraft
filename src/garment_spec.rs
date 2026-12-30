@@ -61,6 +61,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bodysuit;
+mod chest_opening;
+pub use chest_opening::ChestOpening;
 mod jacket_fit;
 mod lower;
 pub use jacket_fit::JacketFit;
@@ -606,6 +608,9 @@ pub struct GarmentSpec {
     /// Optional measured jacket controls. Omitted on legacy specs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jacket_fit: Option<JacketFit>,
+    /// A secondary slanted functional slit on the viewer-right front. No pocket bag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chest_opening: Option<ChestOpening>,
 }
 
 impl<'de> Deserialize<'de> for GarmentSpec {
@@ -820,6 +825,16 @@ pub fn resolve_style(map: &mut serde_json::Map<String, Value>) {
 /// The fields of a spec and their values, as a JSON schema's properties (the garment_spec
 /// tool's).
 pub fn schema_properties() -> Value {
+    let mut fields = base_schema_properties();
+    fields["chest_opening"] = json!({"type":"object","description":"Secondary zipped slit on the viewer-right raglan jacket front, no pocket bag. Stops [right, up] in cm from main zip's shell hem. Top must be further right and higher. Requires jacket_fit.zip_closed. Adds permanent cut extensions to raglan and hem.","additionalProperties":false,"required":["bottom_cm","top_cm","closed"],"properties":{
+        "bottom_cm":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},
+        "top_cm":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},
+        "width_mm":{"type":"number","minimum":4,"maximum":16},"closed":{"type":"number","minimum":0,"maximum":1}
+    }});
+    fields
+}
+
+fn base_schema_properties() -> Value {
     json!({
         "jacket_fit": JacketFit::schema(),
         "kind": {"type": "string", "enum": ["dress", "top", "skirt", "bodysuit", "jacket", "bomber", "hoodie", "coat", "blazer", "trousers", "pants", "cargo", "shorts", "jumpsuit", "overalls", "cape", "cloak", "underwear", "boxer_briefs", "boxers", "trunks", "briefs", "panties", "bikini_bottom", "bralette", "bra", "bikini_top", "bikini", "underwear_set", "polo", "polo_shirt", "shirt", "button_up", "trench", "peacoat"], "description": "polo (polo_shirt): a knit polo with set-in sleeves, a ribbed collar folded at its roll line (collar polo_rib) and a buttoned placket (front_opening placket), short sleeves and jersey unless given; shirt (button_up): the same block with a two-piece shirt collar (stand and fall) buttoned all down the front (single_breasted), long sleeves, cotton. underwear (stretch knit): boxer_briefs (boxers, trunks: short legs, gusset, waistband, a contoured pouch unless pouch flat), briefs (panties, bikini_bottom: leg_cut low, classic or high), bralette (bra, bikini_top: cups on an underbust band, straps to the back band), bikini (underwear_set: bralette and briefs). bodysuit: a close one-piece from the shoulders to the crotch, legs bare (bodysuits, gymnastics and dance leotards, one-piece swimsuits); cut from stretch knit unless fabric is given. jacket: split front, set-in or raglan sleeves; bomber (cropped, zip, ribbed neck band, cuffs and hem), hoodie (hood, ribbed cuffs and hem, jersey), coat (knee length, zip), blazer (hip length unless given, single_breasted with notched lapels, welt pockets, wool), trench (knee length, double_breasted with notched lapels, belt, welt pockets, cotton) and peacoat (hip length, double_breasted with notched lapels, wool) fill in their usual fields where the spec says nothing. trousers: four leg panels; shorts (mini length), cargo (cargo pockets). jumpsuit: an upper body sewn to trousers at the waist (with sleeves or wide_straps), bib overalls otherwise. cape: hangs from the shoulders, open at the front"},
@@ -1667,6 +1682,15 @@ pub fn compile(
     body: &Body,
     vertices: Option<&[DVec3]>,
 ) -> Result<Compiled, String> {
+    if let Some(opening) = spec.chest_opening {
+        if spec.kind != Kind::Jacket
+            || spec.sleeve_style != Some(SleeveStyle::Raglan)
+            || spec.jacket_fit.and_then(|fit| fit.zip_closed).is_none()
+        {
+            return Err("chest_opening requires a raglan jacket with jacket_fit.zip_closed".into());
+        }
+        opening.validate()?;
+    }
     if let Some(fit) = spec.jacket_fit {
         fit.validate(spec)?;
     }
@@ -2192,6 +2216,32 @@ fn finish(
         provenance: Some(FabricProvenance::preset(preset.id)),
     }];
     let mut looks = vec![(preset.id.to_owned(), preset, spec.color_rgb)];
+    if spec.jacket_fit.and_then(|fit| fit.stretch_cuffs) == Some(true) {
+        let knit = preset_named("stretch")?;
+        let id = "wrist-knit";
+        for side in ["left", "right"] {
+            let band = d
+                .pieces
+                .iter_mut()
+                .find(|p| p.id == format!("cuff-{side}"))
+                .ok_or("stretch_cuffs requires two intact cuff panels")?;
+            if !band.fabric.is_empty() {
+                return Err("Cannot replace an explicit cuff fabric with stretch_cuffs".into());
+            }
+            band.fabric = id.into();
+        }
+        fabrics.push(Fabric {
+            id: id.into(),
+            name: format!("{} (approx.), wrist bands", knit.name),
+            properties: knit.properties(),
+            provenance: Some(FabricProvenance::preset(knit.id)),
+        });
+        looks.push((id.into(), knit, spec.color_rgb));
+        d.notes.push(
+            "Separate stretch knit wrist bands (approximate), not elastic inside a woven casing"
+                .into(),
+        );
+    }
     for (id, rgb) in &d.tipping {
         fabrics.push(Fabric {
             id: id.clone(),
@@ -2233,6 +2283,10 @@ fn finish(
         template.compile()?;
     }
     details(&mut template, &mut d, &shifts)?;
+    if let Some(opening) = spec.chest_opening {
+        chest_opening::apply(&mut template, opening)?;
+        d.notes.push("Functional chest slit with extra joins to the raglan and hem; no pocket bag or concealed facing.".into());
+    }
     let tailored_coat = spec.kind == Kind::Jacket
         && matches!(
             spec.front_opening,

@@ -15,6 +15,8 @@ pub struct JacketFit {
     pub hood_height_cm: Option<f64>,
     pub hood_back_extra_cm: Option<f64>,
     pub cuff_ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stretch_cuffs: Option<bool>,
     pub hem_ratio: Option<f64>,
     pub zip_closed: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -26,17 +28,37 @@ pub struct JacketFit {
     pub hood_face_extra_cm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hood_throat_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hood_brow_extra_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hood_crown_extra_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hood_open_throat: Option<bool>,
 }
 
 impl JacketFit {
-    fn fields(self) -> [(&'static str, Option<f64>, f64, f64, &'static str); 17] {
+    fn fields(self) -> [(&'static str, Option<f64>, f64, f64, &'static str); 19] {
         [
+            (
+                "hood_brow_extra_cm",
+                self.hood_brow_extra_cm,
+                0.,
+                8.,
+                "Additional forward reach at the brow above the face, cm. Requires hood_throat_cm.",
+            ),
+            (
+                "hood_crown_extra_cm",
+                self.hood_crown_extra_cm,
+                0.,
+                6.,
+                "Peak extra rearward displacement on the upper crown, cm, tapering into the nape. Requires hood_throat_cm.",
+            ),
             (
                 "hood_throat_cm",
                 self.hood_throat_cm,
                 4.,
                 14.,
-                "Raised front of a rounded hood, zipped from neckline towards chin. Requires hood and two sliders. Leave at least 23.5 cm above throat.",
+                "Raised front of a rounded hood, zipped from neckline towards chin unless hood_open_throat is true. Requires hood and two sliders. Leave at least 23.5 cm above throat.",
             ),
             (
                 "zip_bottom_open",
@@ -159,7 +181,15 @@ impl JacketFit {
             properties[key] =
                 json!({"type":"number", "minimum":min,"maximum":max,"description":description});
         }
-        json!({"type":"object", "description":"Jackets only. Numeric pattern controls; omit silhouette. Preview before building. Not a fit guarantee.","additionalProperties":false,"properties":properties})
+        properties["stretch_cuffs"] = json!({
+            "type":"boolean", "default":false,
+            "description":"Use a separate approximate stretch knit for both raglan wrist bands, not the shell. Requires long sleeves, cuffs rib and explicit cuff_ratio. Not an elastic casing."
+        });
+        properties["hood_open_throat"] = json!({
+            "type":"boolean", "default":false,
+            "description":"Leave the raised throat unsewn and stop the two-way zipper at the neckline. Requires hood_throat_cm."
+        });
+        json!({"type":"object", "description":"Jackets only. Pattern controls; omit silhouette. Preview before building. Not a fit guarantee.","additionalProperties":false,"properties":properties})
     }
 
     pub(super) fn validate(self, spec: &GarmentSpec) -> Result<(), String> {
@@ -171,6 +201,13 @@ impl JacketFit {
         }
         if self.zip_closed.is_some() && spec.front_opening != Some(super::FrontOpening::Zip) {
             return Err("jacket_fit.zip_closed requires front_opening zip".into());
+        }
+        if self.hood_throat_cm.is_none()
+            && (self.hood_brow_extra_cm.is_some()
+                || self.hood_crown_extra_cm.is_some()
+                || self.hood_open_throat.is_some())
+        {
+            return Err("hood_brow_extra_cm, hood_crown_extra_cm and hood_open_throat require hood_throat_cm".into());
         }
         if self.hood_throat_cm.is_some()
             && (spec.collar != Some(Collar::Hood) || self.zip_bottom_open.is_none())
@@ -223,6 +260,16 @@ impl JacketFit {
             && spec.collar != Some(Collar::Hood)
         {
             return Err("jacket_fit hood controls require collar hood".into());
+        }
+        if self.stretch_cuffs == Some(true)
+            && (spec.sleeve_style != Some(SleeveStyle::Raglan)
+                || spec.straps != Straps::LongSleeves
+                || spec.cuffs != Some(Cuffs::Rib)
+                || self.cuff_ratio.is_none())
+        {
+            return Err(
+                "stretch_cuffs requires long raglan sleeves, cuffs rib and cuff_ratio".into(),
+            );
         }
         if (self.cuff_ratio.is_some() || self.cuff_depth_cm.is_some())
             && (spec.cuffs != Some(Cuffs::Rib) || spec.straps == Straps::Sleeveless)
@@ -362,6 +409,29 @@ pub(super) fn split_zip(
     Ok(())
 }
 
+/// Include interior extrema of the actual cubic, not the control polygon or mesh samples.
+fn include_cubic_extrema(p: [glam::DVec2; 4], lo: &mut glam::DVec2, hi: &mut glam::DVec2) {
+    for axis in 0..2 {
+        let [v0, v1, v2, v3] = p.map(|q| q[axis]);
+        // B'(t)/3 = a*t² + b*t + c. Use the product of roots for the smaller root.
+        let c = v1 - v0;
+        let b = 2. * (v2 - v1 - c);
+        let a = v3 - v2 - b - c;
+        let discriminant = b * b - 4. * a * c;
+        if discriminant <= 0. {
+            continue; // A stationary inflection does not extend the bounds.
+        }
+        let q = -0.5 * (b + discriminant.sqrt().copysign(b));
+        for t in [c / q, if a == 0. { 0. } else { q / a }] {
+            if t > 0. && t < 1. {
+                let value = crate::garment::curves::cubic(p, t)[axis];
+                lo[axis] = lo[axis].min(value);
+                hi[axis] = hi[axis].max(value);
+            }
+        }
+    }
+}
+
 impl Compiled {
     /// A preview describes material-space geometry only. It never simulates or modifies a project.
     pub fn pattern_preview(&self, spec: &GarmentSpec) -> Result<Value, String> {
@@ -413,7 +483,19 @@ impl Compiled {
                 ),
                 |(a, b), &q| (a.min(q), b.max(q)),
             );
-            panels[&panel.id] = json!({"anchor_span_cm":[cm(hi.x-lo.x),cm(hi.y-lo.y)],"edge_cm":edges,"curved":curves});
+            let (mut min, mut max) = (lo, hi);
+            for (i, edge) in polygon.edges.iter().enumerate() {
+                if let Some(&[a, b]) = polygon.curves.get(edge) {
+                    let start = polygon.points[i];
+                    let end = polygon.points[(i + 1) % polygon.points.len()];
+                    include_cubic_extrema([start, a, b, end], &mut min, &mut max);
+                }
+            }
+            panels[&panel.id] = json!({
+                "anchor_span_cm":[cm(hi.x-lo.x),cm(hi.y-lo.y)],
+                "true_span_cm":[cm(max.x-min.x),cm(max.y-min.y)],
+                "edge_cm":edges,"curved":curves,"fabric":panel.fabric
+            });
         }
         let stops = self.template.seam_zippers.get("front-center-lower").and_then(|lower| {
             let upper=self.template.seam_zippers.get("front-center")?;

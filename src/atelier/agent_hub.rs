@@ -113,6 +113,7 @@ pub(super) enum Pending {
         seconds: f64,
         settle: bool,
         started: Instant,
+        simulation_start_s: f64,
         /// What garment_spec built before simulating it, said first in the answer.
         built: Option<String>,
     },

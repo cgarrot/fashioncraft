@@ -418,6 +418,7 @@ impl Atelier {
         let before_garment = std::sync::Arc::clone(&self.scene.garment);
         let before_state = self.scene.state.clone();
         let sigs_before = self.snapshot_panel_signatures();
+        let fit = agent_ops::fit_targets(&command);
         let mut edited_panels = command_target_panels(&command);
         if !self.edit(command) {
             return Err(format!("{op} was refused: {}", self.status));
@@ -431,9 +432,21 @@ impl Atelier {
             self.restore_scene_snapshot(before_garment, before_state);
             return Err(err);
         }
-        Ok(ToolResult::text(format!(
-            "{op} applied (undoable). {}",
-            self.status
+        let separated = !clear_before
+            && !fit.is_empty()
+            && agent_ops::can_separate_refit(&self.project.template)
+            && self.start_problem().is_some()
+            && self.separate_ogc_for_panels(&fit);
+        let problem = if clear_before {
+            None
+        } else {
+            self.start_problem()
+        };
+        Ok(ToolResult::text(agent_ops::edit_feedback(
+            op,
+            &self.status,
+            problem,
+            separated,
         )))
     }
 
@@ -1556,12 +1569,11 @@ impl Atelier {
         self.ready()?;
         let obj = super::avatar_library_ui::write_made_avatar(&self.output, &body, &look)?;
         self.install_avatar_file(&obj)?;
-        Ok(ToolResult::json(&json!({
-            "made": true,
-            "settings": settings,
-            "note": "The avatar is the new body. The drape was reset: simulate again (pieces \
-                     drafted for the old body may need draft_garment again).",
-        })))
+        self.agent.blocker = None;
+        Ok(ToolResult::json(&agent_ops::made_avatar_response(
+            settings,
+            self.blocker(),
+        )))
     }
 
     fn agent_pose_joints(&mut self, args: &Value) -> Result<ToolResult, String> {

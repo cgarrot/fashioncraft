@@ -43,6 +43,7 @@ pub mod gltf_export;
 #[cfg(feature = "desktop")]
 pub mod gpu_vbd;
 pub mod issue_report;
+pub mod jacket_search;
 pub mod math;
 pub mod measure3d;
 pub mod mesh_import;
@@ -53,6 +54,7 @@ pub mod ogc;
 pub mod pattern_import;
 pub mod photo_bench;
 pub mod photo_fidelity;
+pub mod photo_tools;
 pub mod picking;
 pub mod project;
 pub mod redrape;

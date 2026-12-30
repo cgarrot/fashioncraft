@@ -119,6 +119,13 @@ impl Atelier {
                     })
                     .map(ToolResult::text)
             }
+            "reference_case" => {
+                fashioncraft::photo_tools::reference(args).map(|v| ToolResult::json(&v))
+            }
+            "walk_seams" | "optimize_candidate" => {
+                fashioncraft::photo_tools::pattern(name, args, |spec| self.preview_spec(spec))
+                    .map(|v| ToolResult::json(&v))
+            }
             "preview_pattern" => {
                 serde_json::from_value::<fashioncraft::garment_spec::GarmentSpec>(args.clone())
                     .map_err(|e| format!("The garment spec: {e}"))
@@ -164,6 +171,7 @@ impl Atelier {
                                 }
                                 if self.playing {
                                     return Err(Pending::Simulate {
+                                        simulation_start_s: self.scene.state.time,
                                         until: Instant::now()
                                             + Duration::from_secs_f64(SETTLE_CAP_SECONDS),
                                         seconds: SETTLE_CAP_SECONDS,
@@ -207,6 +215,7 @@ impl Atelier {
                     })
                 } else {
                     return Err(Pending::Simulate {
+                        simulation_start_s: self.scene.state.time,
                         until: Instant::now() + Duration::from_secs_f64(seconds),
                         seconds,
                         settle,
@@ -262,6 +271,7 @@ impl Atelier {
                 seconds,
                 settle,
                 started,
+                simulation_start_s,
                 built,
             } => {
                 let ramp_done = self.step_seam_ramp(ctx, *started);
@@ -297,6 +307,12 @@ impl Atelier {
                     .then(|| fashioncraft::agent_check::brief(&self.garment_check()));
                 let ok = check.as_ref().is_some_and(|c| c["ok"] == json!(true));
                 let mut answer = json!({
+                    "execution": "studio",
+                    "gpu_requested": self.gpu,
+                    "simulated_seconds": (self.scene.state.time >= *simulation_start_s)
+                        .then(|| ((self.scene.state.time - *simulation_start_s) * 1000.).round() / 1000.),
+                    "wall_seconds": (ran * 1000.).round() / 1000.,
+                    "ramp_done_before_stop": ramp_done,
                     "simulated_seconds_of_wall_clock": (ran * 10.).round() / 10.,
                     "stopped": if rested { "at rest" } else { "after the seconds given" },
                     "problem": problem,
