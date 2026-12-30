@@ -1,5 +1,7 @@
 # Measured jacket draft — pilot
 
+Experimental `chest_opening` is a top-level spec field for a secondary zipped slit on the viewer-right front of a zipped raglan jacket, not a pocket bag or facing. Measure both stops in centimetres right and up from the centre hem. Both must be inside the original front and at least 2.5 cm from its outline. See the [example and construction limits](paf-reference.md).
+
 This workflow covers **material dimensions**, not automatic recognition, an original industrial pattern, or a verified visual match. Start with a flat jacket photograph and the physical length of a line visible in its plane. If you have no measured length, keep the proportions uncertain; do not infer centimetres from the avatar's height or the image resolution.
 
 ## Mark references locally

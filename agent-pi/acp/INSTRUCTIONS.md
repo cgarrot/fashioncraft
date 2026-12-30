@@ -80,7 +80,9 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   hood_throat_cm with collar hood and both slider fields. Measure the rise from neckline to chin,
   not from the bottom hem. The upper stop must reach the throat (1 for fully zipped). Check
   hood height, brow projection, nape and the free face edge separately; do not stitch the face.
-  For a side-seam zip or a functional pocket slit,
+  For a secondary diagonal zip on the viewer-right front of a zipped raglan jacket, preview
+  top-level chest_opening with bottom_cm and top_cm measured right and up from the centre hem.
+  This cuts a functional slit, not a pocket bag or facing. For other slits or side-seam zips,
   state what the draft cannot reproduce instead of silently substituting a central zip or a
   bright decorative stripe. Do not draw a substitute pocket zip without explicit approval.
   Keep each preview to one hypothesis, at most three previews. Fix ignored or infeasible fields

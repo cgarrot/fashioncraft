@@ -179,6 +179,10 @@ fn cut_front(
     }
     // Reject a slit crowding another boundary, including the offset main track.
     for p in [bottom, top] {
+        // Distance alone also admits a stop far outside the original panel.
+        if !crate::garment::arrangement::point_in_outline(&outline, p) {
+            return Err("chest_opening stops must lie inside the original front".into());
+        }
         for (&a, &b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
             let d = b - a;
             if p.distance(a + d * ((p - a).dot(d) / d.length_squared()).clamp(0., 1.)) < 0.025 {
@@ -468,6 +472,21 @@ mod tests {
         assert_eq!(tail[0].range, [0., 0.5]);
         assert_eq!(tail[1].edge.as_deref(), Some(OUTER_HEM));
         assert_eq!(tail[1].range, [0.5, 1.]);
+    }
+
+    #[test]
+    fn exterior_top_stop_is_rejected_before_splitting_the_front() {
+        let (mut t, _) = jacket();
+        let before = serde_json::to_value(&t).unwrap();
+        let outside = ChestOpening {
+            bottom_cm: [10., 13.],
+            top_cm: [39., 31.],
+            ..OPENING
+        };
+        outside.validate().unwrap();
+        let error = apply(&mut t, outside).unwrap_err();
+        assert!(error.contains("inside the original front"), "{error}");
+        assert_eq!(before, serde_json::to_value(&t).unwrap());
     }
 
     #[test]
