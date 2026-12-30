@@ -1,0 +1,49 @@
+{
+  "kind": "jacket",
+  "length_cm": 64,
+  "fabric": "nylon",
+  "color_rgb": [
+    29,
+    46,
+    70
+  ],
+  "straps": "long_sleeves",
+  "sleeve_style": "raglan",
+  "collar": "hood",
+  "front_opening": "zip",
+  "cuffs": "rib",
+  "hem_band": "rib",
+  "jacket_fit": {
+    "chest_ease_cm": 31.1,
+    "upper_arm_cm": 52,
+    "sleeve_extra_cm": 13,
+    "forearm_bow_cm": 1.5,
+    "raglan_bow_cm": 0.8,
+    "hem_depth_cm": 1.5,
+    "hem_ratio": 1,
+    "back_hem_ratio": 0.85,
+    "cuff_depth_cm": 2,
+    "cuff_ratio": 1,
+    "zip_neck_offset_cm": -3.5,
+    "zip_closed": 0.88,
+    "zip_bottom_open": 0,
+    "hood_throat_cm": 7,
+    "hood_height_cm": 38,
+    "hood_back_extra_cm": 2,
+    "hood_face_extra_cm": 0,
+    "hood_brow_extra_cm": 0.4,
+    "hood_crown_extra_cm": 2
+  },
+  "chest_opening": {
+    "bottom_cm": [
+      4.5,
+      32
+    ],
+    "top_cm": [
+      13,
+      45
+    ],
+    "closed": 1,
+    "width_mm": 5
+  }
+}

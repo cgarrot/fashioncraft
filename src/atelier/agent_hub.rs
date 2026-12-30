@@ -113,6 +113,7 @@ pub(super) enum Pending {
         seconds: f64,
         settle: bool,
         started: Instant,
+        simulation_start_s: f64,
         /// What garment_spec built before simulating it, said first in the answer.
         built: Option<String>,
     },
@@ -151,6 +152,8 @@ pub(super) struct AgentHub {
 
 struct Server {
     port: u16,
+    /// What the connection file says of this server: written again when the file went.
+    connection: Connection,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -194,6 +197,12 @@ impl AgentHub {
             version: env!("CARGO_PKG_VERSION").into(),
         }
         .write(&self.output)?;
+        let connection = Connection {
+            port,
+            token: token.clone(),
+            pid: std::process::id(),
+            version: env!("CARGO_PKG_VERSION").into(),
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let (flag, sender, ctx) = (stop.clone(), self.sender.clone(), ctx.clone());
         let thread = std::thread::Builder::new()
@@ -202,6 +211,7 @@ impl AgentHub {
             .map_err(|e| e.to_string())?;
         self.server = Some(Server {
             port,
+            connection,
             stop,
             thread: Some(thread),
         });
@@ -214,11 +224,20 @@ impl AgentHub {
         on: bool,
         ctx: &egui::Context,
     ) -> Result<(), String> {
-        if on == self.chat.is_some() {
-            return Ok(());
-        }
         if !on {
             self.stop_chat();
+            return Ok(());
+        }
+        if let Some(server) = &self.chat {
+            // The server goes on; its file may have gone (another window of this folder, closed,
+            // removed it): the agent's CLI finds the window through it.
+            if Connection::read_from(&self.output, CHAT_CONNECTION_FILE)
+                .is_none_or(|found| found.token != server.connection.token)
+            {
+                server
+                    .connection
+                    .write_to(&self.output, CHAT_CONNECTION_FILE)?;
+            }
             return Ok(());
         }
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
@@ -247,6 +266,7 @@ impl AgentHub {
         connection.write_to(&self.output, CHAT_CONNECTION_FILE)?;
         self.chat = Some(Server {
             port,
+            connection,
             stop,
             thread: Some(thread),
         });
@@ -482,6 +502,40 @@ impl Atelier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chat's connection file can go while its server goes on (another window of the folder,
+    /// closed, removed it): the next start of the agent writes it again, so the agent's tools
+    /// find the window. A file that is another window's is replaced by this server's.
+    #[test]
+    fn the_chat_connection_file_comes_back_when_it_went() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut hub = AgentHub::new(dir.path().to_path_buf());
+        hub.set_chat_endpoint(true, &ctx).unwrap();
+        let first =
+            Connection::read_from(dir.path(), CHAT_CONNECTION_FILE).expect("written at the start");
+        Connection::remove_named(dir.path(), CHAT_CONNECTION_FILE);
+        hub.set_chat_endpoint(true, &ctx).unwrap();
+        let again = Connection::read_from(dir.path(), CHAT_CONNECTION_FILE).expect("written again");
+        assert_eq!(again.port, first.port, "the same server, not a new one");
+        assert_eq!(again.token, first.token);
+        let other = Connection {
+            port: first.port,
+            token: "another window's".into(),
+            pid: 1,
+            version: "x".into(),
+        };
+        other.write_to(dir.path(), CHAT_CONNECTION_FILE).unwrap();
+        hub.set_chat_endpoint(true, &ctx).unwrap();
+        assert_eq!(
+            Connection::read_from(dir.path(), CHAT_CONNECTION_FILE)
+                .unwrap()
+                .token,
+            first.token
+        );
+        hub.stop();
+        assert!(Connection::read_from(dir.path(), CHAT_CONNECTION_FILE).is_none());
+    }
 
     /// A step that waits for the person is not timed out: the call's limit counts the work
     /// after the answer, not the wait.

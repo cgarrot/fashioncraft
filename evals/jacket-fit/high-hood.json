@@ -1,0 +1,31 @@
+{
+  "kind": "jacket",
+  "length_cm": 55,
+  "straps": "long_sleeves",
+  "sleeve_style": "raglan",
+  "fabric": "jersey",
+  "color_rgb": [32, 49, 74],
+  "collar": "hood",
+  "front_opening": "zip",
+  "cuffs": "rib",
+  "hem_band": "rib",
+  "jacket_fit": {
+    "chest_ease_cm": 26,
+    "upper_arm_cm": 42,
+    "sleeve_extra_cm": 2,
+    "raglan_bow_cm": 0.8,
+    "forearm_bow_cm": 2,
+    "hood_height_cm": 40,
+    "hood_throat_cm": 10,
+    "hood_back_extra_cm": 3,
+    "hood_face_extra_cm": 3,
+    "cuff_depth_cm": 2.5,
+    "cuff_ratio": 0.98,
+    "hem_depth_cm": 2,
+    "hem_ratio": 1,
+    "back_hem_ratio": 0.86,
+    "zip_closed": 1,
+    "zip_bottom_open": 0,
+    "zip_neck_offset_cm": -3
+  }
+}

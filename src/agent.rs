@@ -470,6 +470,27 @@ pub fn tools() -> Vec<Tool> {
             true,
         ),
         tool(
+            "reference_case",
+            "Read the session's prepared flat front/back silhouette measurements in pixels, optionally a single view with contour. Never infer centimetres or a visual score from them. No path accepted.",
+            object(json!({"view":{"type":"string","enum":["both","front","back"]}}),&[]), false,
+        ),
+        tool(
+            "walk_seams",
+            "Read-only rest sewing graph and arc length audit. Pass the same fields as preview_pattern (kind required), no mode. Lists intentional ease separately. No simulation.",
+            json!({"type":"object","properties":{"kind":{"type":"string"}},"required":["kind"],"additionalProperties":true}),false,
+        ),
+        tool(
+            "optimize_candidate",
+            "Read-only current-avatar jacket dimension search, up to 12 previews. Supply spec as in preview_pattern with explicit jacket_fit controls and targets_cm in material cm. Returns closest_rest_spec, NEVER proof of fit or visual similarity. sleeve_drop and sleeve_span are panel anchor spans, not worn sleeve length. No mode or avatar override.",
+            object(json!({"spec":{"type":"object","properties":{"kind":{"type":"string","enum":["jacket"]},"jacket_fit":{"type":"object"}},"required":["kind","jacket_fit"],"additionalProperties":true},"targets_cm":{"type":"object","minProperties":1,"additionalProperties":false,"properties":{"flat_chest":{"type":"number"},"flat_cuff":{"type":"number"},"flat_hem_band":{"type":"number"},"hood_height":{"type":"number"},"hood_crown":{"type":"number"},"sleeve_drop":{"type":"number"},"sleeve_span":{"type":"number"},"zip_neck_offset":{"type":"number"}}}}),&["spec","targets_cm"]),false,
+        ),
+        tool(
+            "preview_pattern",
+            "Draft garment_spec in memory for the current avatar without mode. Returns panel anchor spans and edge lengths (cm), curves, seam lengths and notes. No project changes, simulation or fit verdict. For jackets inspect jacket_fit before committing the same fields with garment_spec.",
+            object(crate::garment_spec::schema_properties(), &["kind"]),
+            false,
+        ),
+        tool(
             "garment_spec",
             "Build a whole garment from a description: the way to make one from a photo or a \
              request. Fill in what you can see or were told (kind, silhouette, length, neckline, \

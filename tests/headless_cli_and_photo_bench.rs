@@ -221,6 +221,9 @@ fn headless_mcp_tools_draft_drape_check_edit_undo_picture_save_and_export() {
         answer["built"].as_str().is_some_and(|t| !t.is_empty()),
         "{answer}"
     );
+    assert_eq!(answer["execution"], "headless_cpu");
+    assert_eq!(answer["gpu_requested"], false);
+    assert!(answer["wall_seconds"].is_number());
     assert!(
         answer["simulated_seconds"].as_f64().unwrap() > 0.,
         "{answer}"

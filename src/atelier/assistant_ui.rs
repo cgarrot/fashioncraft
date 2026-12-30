@@ -79,6 +79,9 @@ pub(super) struct AssistantUi {
     /// Whether the panel tried to start the agent on its own (to resume the project's
     /// conversation) for this conversation: not retried each frame after a failure.
     acp_autostart_tried: bool,
+    /// Counts the conversations shown in the panel (New chat, a resume): what is kept per
+    /// entry index in egui's memory (folded reasoning, copy buttons) is per conversation.
+    generation: u64,
     /// What the next message carries as context (Context button): the selection as picks.
     context: Vec<ContextPick>,
     /// The context picker is open (Context with nothing selected, or `@` in the box).
@@ -178,6 +181,7 @@ impl Default for AssistantUi {
             pending_note: None,
             piece_dismissed: Vec::new(),
             acp_autostart_tried: false,
+            generation: 0,
             context: Vec::new(),
             context_picker: false,
             context_picker_at: 0.,
@@ -1885,6 +1889,7 @@ impl Atelier {
     /// Start a new conversation, forgetting the transcript.
     pub(super) fn assistant_new_conversation(&mut self) {
         self.assistant.acp_autostart_tried = false;
+        self.assistant.generation += 1;
         let provider = self.assistant_provider();
         *self
             .assistant
@@ -2469,25 +2474,11 @@ impl Atelier {
                 )
                 .on_hover_text(found);
             });
-            let (model, thinking, dir) = match &self.assistant.acp {
-                Some(acp) => (
-                    acp.model().map(str::to_owned),
-                    acp.thinking().map(str::to_owned),
-                    Some(acp.dir().display().to_string()),
-                ),
-                None => (None, None, None),
-            };
-            if let Some(model) = model {
-                settings_row(ui, tr("Model"), |ui| {
-                    ui.label(egui::RichText::new(model).size(12.5));
-                });
-                if let Some(thinking) = thinking {
-                    settings_row(ui, tr("Reasoning"), |ui| {
-                        ui.label(egui::RichText::new(thinking).size(12.5));
-                    });
-                }
-            }
-            if let Some(dir) = dir {
+            settings_row(ui, tr("Model"), |ui| {
+                ui.horizontal_wrapped(|ui| self.acp_menus(ui, "settings"));
+            });
+            if let Some(acp) = &self.assistant.acp {
+                let dir = acp.dir().display().to_string();
                 settings_row(ui, tr("Pi's folder"), |ui| {
                     ui.add(egui::Label::new(egui::RichText::new(dir).size(12.).weak()).wrap());
                 });
@@ -3191,6 +3182,9 @@ impl Atelier {
                         .size(12.)
                         .color(visuals.warn_fg_color),
                 );
+            } else if busy && settings.provider.is_agent() {
+                // An agent's model can change while it works: the next step uses the new one.
+                self.acp_menus(ui, "header");
             } else if busy {
                 egui::Frame::new()
                     .fill(visuals.widgets.inactive.bg_fill)
@@ -3203,7 +3197,7 @@ impl Atelier {
                 self.assistant_model_menu(ui, settings, &model);
             } else {
                 // An agent's model and reasoning level, as it offers them.
-                self.acp_menus(ui);
+                self.acp_menus(ui, "header");
             }
             let mut history_at = None;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3704,6 +3698,31 @@ impl Atelier {
                     .max_height((ui.available_height() - input_height).max(80.))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 6.;
+                        // A selection dragged to an edge of the transcript scrolls it that way,
+                        // and the wheel goes on working while the drag lasts (egui's scroll area
+                        // reads neither while something is dragged).
+                        let clip = ui.clip_rect();
+                        if ui.ctx().dragged_id().is_some() && ui.rect_contains_pointer(clip) {
+                            let dt = ui.input(|i| i.stable_dt).min(0.1);
+                            let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+                            ui.input_mut(|i| i.smooth_scroll_delta.y = 0.);
+                            let edge = 28.;
+                            let speed = 720.; // points a second
+                            let along = match ui.input(|i| i.pointer.interact_pos()) {
+                                Some(p) if p.y > clip.bottom() - edge => -speed * dt,
+                                Some(p) if p.y < clip.top() + edge => speed * dt,
+                                _ => 0.,
+                            };
+                            // As the scroll area reads the wheel: a delta down moves the
+                            // content up.
+                            let dy = along + wheel;
+                            if dy != 0. {
+                                ui.scroll_with_delta_animation(
+                                    egui::vec2(0., dy),
+                                    egui::style::ScrollAnimation::none(),
+                                );
+                            }
+                        }
                         if self.assistant.entries.is_empty() {
                             suggestion = self.assistant_new_chat(ui);
                         }
@@ -3893,6 +3912,7 @@ impl Atelier {
                             self.assistant.input.pop();
                             self.assistant_open_context_picker(ui.ctx());
                         }
+                        let row_width = ui.available_width();
                         ui.horizontal(|ui| {
                             let attach = ui
                                 .add(|ui: &mut egui::Ui| {
@@ -3949,6 +3969,19 @@ impl Atelier {
                                     ));
                                 if view.clicked() {
                                     self.acp_attach_view();
+                                }
+                                // Its model and reasoning level, at hand as in the header, when
+                                // the panel is wide enough for them beside Send (the header has
+                                // the model otherwise).
+                                if self
+                                    .assistant
+                                    .acp
+                                    .as_ref()
+                                    .is_some_and(|acp| acp.opened())
+                                    && row_width >= 380.
+                                    {
+                                    ui.add_space(6.);
+                                    self.acp_menus(ui, "composer");
                                 }
                             }
                             ui.with_layout(
@@ -4072,7 +4105,7 @@ impl Atelier {
         let mut i = 0;
         while i < entries.len() {
             if !answers(&entries[i]) {
-                self.assistant_entry(ui, &entries[i]);
+                self.assistant_entry(ui, i, &entries[i], false);
                 if !busy
                     && matches!(entries[i], Entry::You(_))
                     && self.assistant.restore_points.contains_key(&i)
@@ -4163,13 +4196,18 @@ impl Atelier {
             .map(|(k, _)| k)
             .collect();
         let (Some(&first), Some(&last)) = (tools.first(), tools.last()) else {
-            for entry in answer {
-                self.assistant_said(ui, entry);
+            for (k, entry) in answer.iter().enumerate() {
+                self.assistant_said(
+                    ui,
+                    key + k,
+                    entry,
+                    running && latest && k + 1 == answer.len(),
+                );
             }
             return;
         };
-        for entry in &answer[..first] {
-            self.assistant_said(ui, entry);
+        for (k, entry) in answer[..first].iter().enumerate() {
+            self.assistant_said(ui, key + k, entry, false);
         }
         let plan = answer.iter().rev().find_map(|e| match e {
             Entry::Tool {
@@ -4180,9 +4218,9 @@ impl Atelier {
         if let Some(plan) = plan {
             plan_card(ui, lang, plan, running);
         }
-        self.assistant_steps(ui, key, &answer[first..=last], running);
+        self.assistant_steps(ui, key, key + first, &answer[first..=last], running);
         // A long job's open card stays in sight, out of the folded steps.
-        for entry in &answer[first..=last] {
+        for (k, entry) in answer[first..=last].iter().enumerate() {
             if matches!(
                 entry,
                 Entry::LongJob {
@@ -4190,29 +4228,43 @@ impl Atelier {
                     ..
                 }
             ) {
-                self.assistant_entry(ui, entry);
+                self.assistant_entry(ui, key + first + k, entry, false);
             }
         }
         check_card(ui, lang, answer);
-        for entry in &answer[last + 1..] {
-            self.assistant_said(ui, entry);
+        let after = answer.len() - last - 1;
+        for (k, entry) in answer[last + 1..].iter().enumerate() {
+            self.assistant_said(
+                ui,
+                key + last + 1 + k,
+                entry,
+                running && latest && k + 1 == after,
+            );
         }
     }
 
     /// What the assistant wrote, without its name (the answer shows it once), or a notice.
-    fn assistant_said(&self, ui: &mut egui::Ui, entry: &Entry) {
+    fn assistant_said(&self, ui: &mut egui::Ui, at: usize, entry: &Entry, live: bool) {
         match entry {
             Entry::Model(text) => {
-                ui.add(egui::Label::new(text).wrap().selectable(true));
+                let said = ui.add(egui::Label::new(text).wrap().selectable(true));
+                self.assistant_copy(ui, at, false, said.rect, text);
             }
-            other => self.assistant_entry(ui, other),
+            other => self.assistant_entry(ui, at, other, live),
         }
     }
 
     /// An answer's steps in the project, folded into "7 steps in the project · 14 s"; a click
     /// opens them: each with its mark, name and detail, a failure's message, what the model
     /// said between them, and their pictures. Open while the turn runs.
-    fn assistant_steps(&self, ui: &mut egui::Ui, key: usize, span: &[Entry], running: bool) {
+    fn assistant_steps(
+        &self,
+        ui: &mut egui::Ui,
+        key: usize,
+        span_at: usize,
+        span: &[Entry],
+        running: bool,
+    ) {
         let lang = self.prefs.language;
         let visuals = ui.visuals().clone();
         let steps: Vec<&Entry> = span
@@ -4307,7 +4359,7 @@ impl Atelier {
                     .inner_margin(egui::Margin::symmetric(10, 4))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 4.;
-                        for entry in span {
+                        for (k, entry) in span.iter().enumerate() {
                             match entry {
                                 Entry::Tool { name, .. } if name == "plan" => {}
                                 Entry::Tool {
@@ -4448,7 +4500,7 @@ impl Atelier {
                                 Entry::LongJob {
                                     answered: false, ..
                                 } => {}
-                                other => self.assistant_entry(ui, other),
+                                other => self.assistant_entry(ui, span_at + k, other, false),
                             }
                         }
                     });
@@ -4491,7 +4543,70 @@ impl Atelier {
         (format!("{:.0} s", started.elapsed().as_secs_f32()), None)
     }
 
-    fn assistant_entry(&self, ui: &mut egui::Ui, entry: &Entry) {
+    /// A message's copy button: above the message while the pointer is over it or the button
+    /// (so it does not vanish between the two), "Copied" for a moment after the click.
+    fn assistant_copy(
+        &self,
+        ui: &mut egui::Ui,
+        at: usize,
+        right: bool,
+        rect: egui::Rect,
+        text: &str,
+    ) {
+        let lang = self.prefs.language;
+        let zone = egui::Rect::from_min_max(
+            egui::pos2(rect.left() - 40., rect.top() - 32.),
+            egui::pos2(rect.right() + 40., rect.bottom()),
+        );
+        if !ui
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|p| zone.contains(p))
+        {
+            return;
+        }
+        let id = egui::Id::new(("assistant.copy", self.assistant.generation, at));
+        let now = ui.input(|i| i.time);
+        let copied = ui.ctx().data(|d| d.get_temp::<f64>(id));
+        let pos = if right {
+            egui::pos2(rect.right() - 26., rect.top() - 26.)
+        } else {
+            egui::pos2(rect.left(), rect.top() - 26.)
+        };
+        egui::Area::new(id)
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(ui.visuals().window_fill())
+                    .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+                    .corner_radius(4.)
+                    .inner_margin(egui::Margin::same(2))
+                    .show(ui, |ui| {
+                        let done = copied.is_some_and(|t| now - t < 1.5);
+                        if done {
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_millis(1600));
+                        } else if copied.is_some() {
+                            ui.ctx().data_mut(|d| d.remove_temp::<f64>(id));
+                        }
+                        let tip = if done { "Copied" } else { "Copy" };
+                        if super::icons::icon_only(
+                            ui,
+                            super::icons::Icon::Duplicate,
+                            20.,
+                            false,
+                            i18n::tr(lang, tip),
+                        )
+                        .clicked()
+                        {
+                            ui.ctx().copy_text(text.to_owned());
+                            ui.ctx().data_mut(|d| d.insert_temp(id, now));
+                        }
+                    });
+            });
+    }
+
+    fn assistant_entry(&self, ui: &mut egui::Ui, at: usize, entry: &Entry, live: bool) {
         let lang = self.prefs.language;
         let tr = |text| i18n::tr(lang, text);
         let accent = super::workspace::accent(ui.visuals());
@@ -4500,7 +4615,7 @@ impl Atelier {
             Entry::You(text) => {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                     let width = ui.available_width() * 0.82;
-                    egui::Frame::new()
+                    let bubble = egui::Frame::new()
                         .fill(ui.visuals().widgets.inactive.bg_fill)
                         .corner_radius(egui::CornerRadius {
                             nw: 12,
@@ -4513,6 +4628,7 @@ impl Atelier {
                             ui.set_max_width(width);
                             ui.add(egui::Label::new(text).wrap().selectable(true));
                         });
+                    self.assistant_copy(ui, at, true, bubble.response.rect, text);
                 });
             }
             // The pieces the message is about, at the right above it, as the chip was.
@@ -4629,8 +4745,43 @@ impl Atelier {
                 }
             }
             Entry::Thought(text) => {
-                // The agent's reasoning: dim, apart from what it says to the person.
-                ui.add(egui::Label::new(egui::RichText::new(text).small().weak().italics()).wrap());
+                // The agent's reasoning, folded: a line that opens it, dim as the text. Open
+                // while it is written (the last thing in the panel and the agent at work), then
+                // closed again; a click of the person's, during or after, stands. The state is
+                // set through the header (`open`): its id is its own.
+                let generation = self.assistant.generation;
+                let mode_id = egui::Id::new(("assistant.thought.mode", generation, at));
+                let mut mode = ui.ctx().data(|d| d.get_temp::<u8>(mode_id)).unwrap_or(0);
+                // 0: untouched (opened by the app while written); 1: settled, the header's own
+                // clicks; 2: the person closed it while it was written: shut once more.
+                let mut forced = None;
+                match (live, mode) {
+                    (true, 0) => forced = Some(true),
+                    (false, 0) => {
+                        forced = Some(false);
+                        mode = 1;
+                    }
+                    (_, 2) => {
+                        forced = Some(false);
+                        mode = 1;
+                    }
+                    _ => {}
+                }
+                let shown = egui::CollapsingHeader::new(
+                    egui::RichText::new(tr("Reasoning")).size(12.).weak(),
+                )
+                .id_salt(egui::Id::new(("assistant.thought", generation, at)))
+                .open(forced)
+                .show_unindented(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).small().weak().italics()).wrap(),
+                    );
+                });
+                if live && mode == 0 && shown.header_response.clicked() {
+                    // The click did not toggle (the state was forced): the person wants it shut.
+                    mode = 2;
+                }
+                ui.ctx().data_mut(|d| d.insert_temp(mode_id, mode));
             }
             Entry::Notice(text) => {
                 ui.vertical_centered(|ui| {

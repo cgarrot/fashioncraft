@@ -1,0 +1,31 @@
+{
+  "schema": "fashioncraft.jacket-search/1",
+  "spec": {
+    "kind": "jacket",
+    "length_cm": 54,
+    "straps": "long_sleeves",
+    "sleeve_style": "raglan",
+    "fabric": "jersey",
+    "collar": "hood",
+    "front_opening": "zip",
+    "cuffs": "rib",
+    "hem_band": "rib",
+    "jacket_fit": {
+      "chest_ease_cm": 14,
+      "sleeve_extra_cm": 0,
+      "upper_arm_cm": 40,
+      "forearm_bow_cm": 1,
+      "hood_height_cm": 30,
+      "hood_back_extra_cm": 2,
+      "cuff_ratio": 0.95,
+      "hem_ratio": 0.9,
+      "zip_closed": 1
+    }
+  },
+  "targets_cm": {
+    "flat_chest": 55,
+    "sleeve_span": 42,
+    "sleeve_drop": 56,
+    "hood_height": 36
+  }
+}

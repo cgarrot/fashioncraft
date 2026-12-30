@@ -1292,6 +1292,8 @@ impl HeadlessSession {
             .then(|| agent_check::brief(&self.garment_check()));
         let ok = check.as_ref().is_some_and(|c| c["ok"] == json!(true));
         let mut answer = json!({
+            "execution": "headless_cpu",
+            "gpu_requested": false,
             "simulated_seconds": run["simulated_s"],
             "wall_seconds": run["wall_s"],
             "stopped": run["stopped"],
@@ -1460,6 +1462,27 @@ impl HeadlessSession {
             "set_avatar" => self.set_avatar(args),
             "grading" => self.grading(args),
             "draft_garment" => self.draft_garment_tool(args),
+            "reference_case" => crate::photo_tools::reference(args).map(|v| ToolResult::json(&v)),
+            "walk_seams" | "optimize_candidate" => {
+                crate::photo_tools::pattern(name, args, |spec| {
+                    let m = measure(&self.project.avatar_path)?;
+                    let body = garment_spec::Body::measure(&m.body, &m.joints)?;
+                    let vertices = (!self.project.avatar_removed)
+                        .then_some(self.scene.collider.surface.vertices.as_slice());
+                    garment_spec::compile(spec, &body, vertices)?.pattern_preview(spec)
+                })
+                .map(|v| ToolResult::json(&v))
+            }
+            "preview_pattern" => serde_json::from_value::<garment_spec::GarmentSpec>(args.clone())
+                .map_err(|e| format!("The garment spec: {e}"))
+                .and_then(|spec| {
+                    let m = measure(&self.project.avatar_path)?;
+                    let body = garment_spec::Body::measure(&m.body, &m.joints)?;
+                    let vertices = (!self.project.avatar_removed)
+                        .then_some(self.scene.collider.surface.vertices.as_slice());
+                    garment_spec::compile(&spec, &body, vertices)?.pattern_preview(&spec)
+                })
+                .map(|v| ToolResult::json(&v)),
             "garment_spec" => return self.garment_spec_tool(args),
             "set_fabric" => self.set_fabric(args),
             "set_color" => self.set_color(args),
@@ -2394,6 +2417,14 @@ impl HeadlessSession {
             Ok(s) => s,
             Err(e) => return ToolResult::error(format!("The garment spec: {e}")),
         };
+        if mode
+            .as_ref()
+            .is_some_and(|m| !matches!(m.as_str(), Some("add" | "replace")))
+        {
+            return ToolResult::error(
+                "mode must be add or replace; use preview_pattern for a dry run",
+            );
+        }
         let add = mode.as_ref().and_then(Value::as_str) != Some("replace")
             && !self.project.template.panels.is_empty();
         let clear_before = self.start_problem().is_none();
@@ -2609,12 +2640,25 @@ impl HeadlessSession {
         let fields = args.get("fields").cloned().unwrap_or(Value::Null);
         let command = agent_edit::parse(op, &fields)?;
         let clear_before = self.start_problem().is_none();
+        let fit = agent_ops::fit_targets(&command);
         self.edit(command)
             .map_err(|e| format!("{op} was refused: {e}"))?;
-        self.guard_change_for(clear_before, true, &[])?;
-        Ok(ToolResult::text(format!(
-            "{op} applied (undoable). {}",
-            self.status
+        self.guard_change_for(clear_before, true, &fit)?;
+        let separated = !clear_before
+            && !fit.is_empty()
+            && agent_ops::can_separate_refit(&self.project.template)
+            && self.start_problem().is_some()
+            && self.separate_for_panels(&fit);
+        let problem = if clear_before {
+            None
+        } else {
+            self.start_problem()
+        };
+        Ok(ToolResult::text(agent_ops::edit_feedback(
+            op,
+            &self.status,
+            problem,
+            separated,
         )))
     }
 
@@ -3081,12 +3125,10 @@ impl HeadlessSession {
         });
         let obj = self.write_avatar(&format!("made-{tag}"), &made.surface, &made.joints)?;
         self.install_avatar(obj)?;
-        Ok(ToolResult::json(&json!({
-            "made": true,
-            "settings": settings,
-            "note": "The avatar is the new body. The drape was reset: simulate again (pieces \
-                     drafted for the old body may need draft_garment again).",
-        })))
+        Ok(ToolResult::json(&agent_ops::made_avatar_response(
+            settings,
+            self.start_problem(),
+        )))
     }
 
     fn measure_fabric(&mut self, args: &Value) -> Result<ToolResult, String> {

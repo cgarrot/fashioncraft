@@ -7476,6 +7476,8 @@ pub fn transform_placement(
 /// keeps the name of the edit it undoes, so the steps can be listed and jumped to.
 #[derive(Default)]
 pub struct History {
+    /// Record calls, independent of bounded undo depth. Not part of the document.
+    recorded: u64,
     /// Templates before each edit, oldest first, with the edit's name.
     undo: Vec<(GarmentTemplate, String)>,
     /// Templates after each undone edit, the next one to redo last, with the edit's name.
@@ -7486,6 +7488,12 @@ pub struct History {
 pub const HISTORY_STEPS: usize = 32;
 
 impl History {
+    /// Compare before and after a synchronous editing command on this history. Undo and
+    /// redo do not record new edits, and a full stack still accepts new records.
+    pub fn record_count(&self) -> u64 {
+        self.recorded
+    }
+
     pub fn record(&mut self, old: GarmentTemplate) {
         self.record_named(old, "Edit");
     }
@@ -7495,6 +7503,7 @@ impl History {
             self.undo.remove(0);
         }
         self.undo.push((old, name.into()));
+        self.recorded = self.recorded.wrapping_add(1);
         self.redo.clear();
     }
     pub fn can_undo(&self) -> bool {

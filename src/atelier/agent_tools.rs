@@ -119,6 +119,19 @@ impl Atelier {
                     })
                     .map(ToolResult::text)
             }
+            "reference_case" => {
+                fashioncraft::photo_tools::reference(args).map(|v| ToolResult::json(&v))
+            }
+            "walk_seams" | "optimize_candidate" => {
+                fashioncraft::photo_tools::pattern(name, args, |spec| self.preview_spec(spec))
+                    .map(|v| ToolResult::json(&v))
+            }
+            "preview_pattern" => {
+                serde_json::from_value::<fashioncraft::garment_spec::GarmentSpec>(args.clone())
+                    .map_err(|e| format!("The garment spec: {e}"))
+                    .and_then(|spec| self.preview_spec(&spec))
+                    .map(|v| ToolResult::json(&v))
+            }
             "garment_spec" => {
                 let mut fields = args.as_object().cloned().unwrap_or_default();
                 let mode = fields.remove("mode");
@@ -126,6 +139,13 @@ impl Atelier {
                     Value::Object(fields),
                 ) {
                     Err(e) => Err(format!("The garment spec: {e}")),
+                    Ok(_)
+                        if mode
+                            .as_ref()
+                            .is_some_and(|m| !matches!(m.as_str(), Some("add" | "replace"))) =>
+                    {
+                        Err("mode must be add or replace; use preview_pattern for a dry run".into())
+                    }
                     Ok(spec) => {
                         // Worn over what is there unless replacing is asked for.
                         let add = mode.as_ref().and_then(Value::as_str) != Some("replace")
@@ -151,6 +171,7 @@ impl Atelier {
                                 }
                                 if self.playing {
                                     return Err(Pending::Simulate {
+                                        simulation_start_s: self.scene.state.time,
                                         until: Instant::now()
                                             + Duration::from_secs_f64(SETTLE_CAP_SECONDS),
                                         seconds: SETTLE_CAP_SECONDS,
@@ -194,6 +215,7 @@ impl Atelier {
                     })
                 } else {
                     return Err(Pending::Simulate {
+                        simulation_start_s: self.scene.state.time,
                         until: Instant::now() + Duration::from_secs_f64(seconds),
                         seconds,
                         settle,
@@ -249,6 +271,7 @@ impl Atelier {
                 seconds,
                 settle,
                 started,
+                simulation_start_s,
                 built,
             } => {
                 let ramp_done = self.step_seam_ramp(ctx, *started);
@@ -284,6 +307,12 @@ impl Atelier {
                     .then(|| fashioncraft::agent_check::brief(&self.garment_check()));
                 let ok = check.as_ref().is_some_and(|c| c["ok"] == json!(true));
                 let mut answer = json!({
+                    "execution": "studio",
+                    "gpu_requested": self.gpu,
+                    "simulated_seconds": (self.scene.state.time >= *simulation_start_s)
+                        .then(|| ((self.scene.state.time - *simulation_start_s) * 1000.).round() / 1000.),
+                    "wall_seconds": (ran * 1000.).round() / 1000.,
+                    "ramp_done_before_stop": ramp_done,
                     "simulated_seconds_of_wall_clock": (ran * 10.).round() / 10.,
                     "stopped": if rested { "at rest" } else { "after the seconds given" },
                     "problem": problem,
@@ -813,7 +842,7 @@ impl Atelier {
                 target.label()
             ));
         }
-        let before = self.authoring.history.done().count();
+        let before = self.authoring.history.record_count();
         let clear_before = self.blocker().is_none();
         if descriptor.id == commands::CommandId::ResetSimulation {
             match super::agent_base_tools::preflight_reset_project(
@@ -841,7 +870,7 @@ impl Atelier {
         }
         let sigs_before = self.snapshot_panel_signatures();
         self.dispatch_command(descriptor.id, ctx)?;
-        let undoable = self.authoring.history.done().count() > before;
+        let undoable = self.authoring.history.record_count() > before;
         let touched = self.changed_panels_since(&sigs_before);
         let mut note: Option<String> = None;
         match descriptor.id {
@@ -950,9 +979,9 @@ impl Atelier {
             .map(|c| c / 100.);
         let wrap = args.get("wrap").and_then(Value::as_bool);
         let clear_before = self.blocker().is_none();
-        let before = self.authoring.history.done().count();
+        let before = self.authoring.history.record_count();
         let done = self.agent_place(&piece, anchor, clearance, wrap)?;
-        let undoable = self.authoring.history.done().count() > before;
+        let undoable = self.authoring.history.record_count() > before;
         self.guard_change_for(clear_before, undoable, std::slice::from_ref(&piece))?;
         Ok(ToolResult::text(done))
     }

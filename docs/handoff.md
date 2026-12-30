@@ -1,5 +1,119 @@
 # Repository handoff
 
+## Agent refit after changing body (working branch)
+
+- Studio and headless `avatar_maker(make:true)` report `placement_blocked`, `start_problem` and `simulated:false`. A body replacement can succeed with an unusable garment arrangement. Previously the generic edit guard skipped a pre-existing overlap and returned a misleading ready status.
+- `edit` distinguishes an applied resize from a clear placement. On an already blocked scene, `FitPieces` can try the bounded OGC separator on the resized panels and coupled children, not an unrestricted reset. Skip this extra attempt for pinned, frozen, deactivated, locked, solidified or tacked projects. Only a clear candidate replaces the live state. This is not a permanent rewrite of panel placements: check again after a reset. Never repeat an applied scale just because placement remains blocked.
+- `piece_detail.placement.arrange_fields` exposes the exact `edit` / `Arrange` payload, including signed radius, taper, wrap axis and unrounded translation in metres. In a CPU replay, `FitPieces` alone did **not** resolve the blocked placement; the returned diagnostic named the front, then successive explicit `Arrange` edits exposed the back and both sleeves. The four body/sleeve placements cleared the initial block; with the three binding placements added, a short simulation advanced. These values were supplied manually, not inferred automatically by Pi.
+- A manually rearranged striped pullover copy kept the resized polygons and texture: 16/16 closed at 4.833 s CPU, but strain at the neckline and an axilla pressure alert remained. An alternate with more front ease and a longer binding also settled (4.333 s, 16/16, no penetrating pieces); axilla pressure fell to 2.33 kPa but remained over its 1 kPa limit, and back/neckband strain reached 22.8/17.8% with a 16% limit. Its shoulder chains differ by about 22 mm: not a cutting pattern. Opening a cached drape in Studio is not an independent rerun or proof that generic separation fixes that garment.
+
+## PAF single-reference trial (working branch)
+
+- [Reproduction and limitations](paf-reference.md). The optional `prepare_reference.py` emits an externally prepared pair of flat JPEG masks, contours, crops and pixel profiles. `reference_case` reads the startup-selected case, not arbitrary paths. `optimize_candidate` reuses the bounded rest search on the current avatar without applying the result. `walk_seams` reports sewing chains, orientation and rounded length differences. The search example now delegates to the library; run its unit tests with `cargo test --lib -- jacket_search::`. The [32-operation plan](photo-agent-tools-plan.md) is not a shipped tool list.
+- Public jacket views on the lab worker: the first pass rejected the model's box response; the structured box parser and revised prompt recovered both predictions. A local mask disagreement kept the front on the white-background fallback, while the back used Qwen3-VL-2B and SAM 2.1 Tiny. Neither mask is ground truth. Offline probe: 99.55% mean IoU across nine synthetic segmentation controls, **not** garment fidelity.
+- The first live Pi test (Astra medium, five public views, provisional M) used the three new tools. Two invalid opening proposals were rejected before the final 13-panel, 26-seam draft. The secondary mechanism is a functional slit, not a bag or a concealed facing. 58.5 cm flat chest; after simulation 21/26 seams closed, 17 mm main opening gap, 13 mm crown gap, 70.32 kPa peak zone P95, 44.6% maximum reported strain and moving. Save requested in studio, not an automatic permission grant.
+- Review exposed an invalid flat-coordinate direction guess between mirrored hood panels. Explicit reverse pairing on crown and nape now matches the two opposed placement frames. Separate CPU replays using the identical Astra spec and 2.3 simulated seconds: before, 22/26 closed, 16 mm crown gap, 48.46 kPa peak zone P95, maximum reported strain 39%; after, 26/26 closed, 8.94 kPa and 17.9%. No detected penetration in either snapshot. Still moving, excessive strain and pressure, and the hood drapes over the eyes: **rejected**. A separate +8 cm sleeve experiment had 56 mm underarm gaps; do not extend the sleeve indiscriminately. No changes to the physical acceptance thresholds or solver.
+
+- The corrected longer replay stopped at rest after 5 s with all 26 seams closed and 3.65 kPa peak zone P95. Ordinary `ok:true` still left 12.7% local neck strain (8% limit); rejected by the stricter trial diagnostic. A second live Astra medium attempt with the manufacturer's profile freed the eyes but left the cuffs visibly high. Its isolated 6 s CPU replay had a 7 mm main gap, 6.79 kPa peak zone P95 and did not settle. `evals/jacket-fit/wrist_reach.py` estimated cuff vertex means 11.14 and 12.13 cm short of the wrists along the forearms. These are draped measurements on the fixed mannequin, not a direct pattern adjustment or a visual score.
+
+- Long raglan placement experiment on the straight mannequin: simply translating the whole sleeve toward the shoulder failed initial OGC against the bodice. Instead aim its wrap toward the transverse extent of the hand. At fixed H spec, 3 s CPU: underarm gaps 54/57 mm and 401.67 kPa peak zone P95 became 26/26 closed and 6.07 kPa (right hood still over 2.5 kPa). Increasing only hood height 36 → 38 cm produced [P](../evals/jacket-fit/paf-p.json): at rest 3.167 s, 26/26 closed, 1.18 kPa, RMS 0.8 cm/s, no reported penetration, pressure or strain flags. `needs_review`, **not** visual acceptance. Opened separately in Studio. Reducing only the upper arm from 52 to 45 cm (Q) reduced the free cuff from 36.5 to 31.6 cm but reopened both underarms (58/55 mm, 411.05 kPa); rejected. Preserve P as the baseline. Next separate the gathered sleeve and the actual elastic element instead of narrowing the entire sleeve. See the [tutorial notes](paf-reference.md) and `trial.py` sleeve review. Repeating P after adding the straight-pose guards reproduced the same 3.167 s, 26/26 and 1.18 kPa. Test coverage now includes the real mannequin vertices and distal wrap axis.
+- Optional `jacket_fit.stretch_cuffs` gives the wrist bands a shared `stretch` preset without changing the woven shell. [R](../evals/jacket-fit/paf-r.json) uses 0.85 intake. CPU headless: at rest 4.0 s, 26/26, 1.36 kPa; material-only control (P plus stretch_cuffs, ratio 1): 3.833 s, 26/26, 2.62 kPa, no flagged zones. The result is not robust. Guided Astra medium with five public photos emitted exactly R; Studio with GPU requested settled at 20/26, 146.71 kPa, maximum reported strain 66.4%. A separate empty Studio with GPU off and the same R spec also ended at 20/26, 145.97 kPa, after the initial wall budget and two continuations. Same six bilateral gaps (underarm, cuff attachment and cuff closing). Do not attribute this to GPU alone. Studio changes worker generation on ramp changes, headless uses `set_garment`; frame timing and ramp restarts on continuation also differ. These are leads, not an established cause. Preserve OGC, report execution context and do not accept R based on a single headless replay.
+- Studio simulation replies now distinguish `wall_seconds` from the state-clock delta `simulated_seconds` and expose `ramp_done_before_stop`. `gpu_requested` is a setting, not proof of actual GPU execution. `execution` distinguishes `studio` from `headless_cpu`. The legacy wall-clock field is retained. The instrumented empty-Studio P reproduction (GPU requested) ran for 8.266 wall seconds, 4.667 simulated seconds, ramp complete, at rest but 20/26 closed, peak zone P95 168.90 kPa. The same six gaps occur without the knit option. Neither P nor R is validated across execution paths.
+- Future exercises requested by the owner, **after** resolving the current PAF case: ASOS [211946078](https://www.asos.com/fr/prd/211946078), then [212146281](https://www.asos.com/fr/prd/212146281). Keep them separate from PAF evidence and tuning.
+
+## Raised zipped hood (`feature/jacket-fidelity`)
+
+- `68824ff`: opt-in `hood_throat_cm`, with a separate nape, forward brow and a continuous zip to the chin. The tape uses the actual slanted edge length (vertical rise plus 1.8 cm forward projection), not the rise alone. The free face is not sewn. Build and formatting succeeded, 7 jacket, 6 zipper and 11 adapter tests passed. Independent review found no blocking issue.
+- Visual check in the editor: `evals/jacket-fit/high-hood.json` after 1.5 s covered too much of the face. A second isolated 1.8 s CPU trial used 5 cm throat, 39 cm height, 4 cm face extension, 2 cm rear extra, upper stop 0.965. It exposed the face but remained snug; 22/23 seams within threshold, 7 mm crown gap and excessive pressure including neck/clavicle 11.30 kPa. Not accepted as fitted. No calibration or photographic match claim.
+
+## Two-slider jacket opening (`feature/jacket-fidelity`)
+
+- `7a2c8b7` uses two opposed seam ranges meeting exactly at the middle of the full track. The lower half replaces the independent rib-band closing seam when present. Optional `jacket_fit.zip_bottom_open` and upper `zip_closed` are normalized from the bottom. Each travels on its own half, not freely across the midpoint. No change to solver, contact exclusions, template schema or existing single-slider projects. See [two sliders](jacket-fit.md#two-independent-sliders) and `evals/jacket-fit/two-way.json`.
+- Build and formatting succeeded. CPU tests: 6 jacket, 6 seam zipper, 17 headless/benchmark and 3 search tests passed. Node: 14 worksheet/adapter tests passed. Headless `preview_pattern` for the two-way fixture returned −3 cm offset and 15%/90% stops with equal mating lengths. Its isolated CPU drape reached the 120.2 s wall limit after just 1.133 simulated seconds (68 steps): 22/22 seams within threshold and no detected penetration, but 13.30 kPa chest pressure, local strain up to 37.6%, 9.5 cm/s RMS, not settled. Rejected, not evidence of physical fit. The secondary slit remains unsupported.
+- Separate longer **single-slider** trial (`offset.json`, headless MCP, 12 s requested, wall cutoff at 600.2 s, 8.45 s simulated): 19/22 closed, 9 mm front and 7/6 mm hood-base gaps, chest/neck pressure issues (peak zone P95 4.42 kPa), local strain up to 76.1%, no reported penetration, 3.6 cm/s RMS, not settled. This was not a continuation of the earlier short trial. The two snapshots do not establish stable closure or isolate a cause. Search now records the run and rejects timeouts and solver failures.
+
+## Off-centre jacket opening (`feature/jacket-fidelity`)
+
+- The original live photo attempt used a centred zip, a decorative diagonal stripe and thick rib bands. `zip_neck_offset_cm` now moves both front boundaries, rescales neckline handles and matches the hood bases independently. The front-view sign is negative to image left. The sheet supports a marked midline and stop pair; search supports signed `zip_neck_offset`, including zero. `back_hem_ratio`, band depths and hood face reach are independent. See [the controls and example](jacket-fit.md). This is opt-in; no automatic registration, functional secondary pocket or two-way zip. Existing projects are not migrated.
+- `eadea6f`: build and formatting succeeded. CPU tests: 5 jacket cases, 3 search cases and 17 headless/benchmark cases passed. Node: 14 worksheet and Pi adapter tests passed. The earlier bounds regression is fixed; the four synthetic rest targets were reached at preview precision. This is not a visual score.
+- Isolated CPU trial: wrap `evals/jacket-fit/offset.json` as `spec` in a `fashioncraft.jacket-search/1` request with `targets_cm: {"hood_height":36}` and run `jacket_search --drape`. 22/22 closed, no reported penetration, but still moving (3.5 cm/s RMS), chest 21.91 kPa vs 1.5 kPa limit and local strain above limit. Candidate correctly rejected. The −3 cm input is a synthetic test, not a calibrated measurement of a private photo. Do not claim physical or visual acceptance.
+
+## Jacket fidelity pilot (`feature/jacket-fidelity`)
+
+- See [measured jacket draft](jacket-fit.md), [evaluator](photo-fidelity-evaluator.md) and [acceptance plan](photo-pattern-fidelity-plan.md). `preview_pattern` drafts without installation in Atelier and headless; Pi can access it directly, the compact Assistant via `use_tool`. Numeric controls are opt-in. The experimental search never writes to the live scene.
+- Evidence: 17 headless/legacy photo benchmark tests passed. Adapter and local worksheet: 13 Node tests passed. Independent module run: 25 evaluator tests passed. The evaluator consumes annotations and a physical evidence manifest, not raw photographs or a live solver. Its identity and negative controls are synthetic.
+- Initial synthetic search reduced mean relative error on four rest dimensions from 10.98% to 1.73% before the fifth preview failed panel bounds. A mirrored raglan corner could acquire a negative x by floating-point roundoff. Bound the original corner before reflection; do not loosen validation. The search now retains alternate proposals. Recheck `cargo test --locked -j 2 --test jacket_fidelity --example jacket_search -- --test-threads=2` after changes.
+- Not a validated photo match. Still missing automatic image registration, comparable sewn-flat capture, calibrated real-world corpus, automatic physical evidence collection and in-app best-candidate transactions. No customer images or credentials in the fixtures.
+
+## Pi catalogue and photo corrections (`feature/photo-workflow`)
+
+- **Symptoms:** the settings page showed the connected model as a label. A new unsaved
+  conversation offered no way to choose before sending. The Model button now starts a session
+  on demand (no prompt); Connection and the header use the same searchable ACP selector.
+  Options keep provider-qualified IDs, including nested slashes. `vision` reflects Pi's image
+  input metadata, not a provider availability or quality test. No new login or credential sync.
+- **Construction:** `agent-pi/acp/INSTRUCTIONS.md` asks for a full-view/close-up comparison,
+  matching lengths and curve orientation, then closures and trim. `piece_detail` adds trim IDs,
+  zipper endpoints and width in cm, a trim lock flag and cubic controls; `describe_seams` reports
+  the functional zipper separately (fraction closed and width in metres). None of these edits
+  changes the solver, draft geometry or document format. The adapter steers once per turn on
+  a second OGC initial intersection, even for different face IDs; the model can ignore steering.
+  Pin commands and the command/placement rollback guards compare history records rather than
+  stack depth, which saturates at 32 entries.
+- **Measured:** the two local Pi RPC catalogues had identical provider/ID sets (674 entries,
+  16 providers, 536 advertised image input; not a fixed inventory). Switching provider and a
+  nested model ID worked with the real Pi executable and offline fixture models, without a
+  prompt. `PI_OFFLINE=1 FASHIONCRAFT_TEST_PI=1 node --test --test-concurrency=1 agent-pi/test/*.test.mjs`
+  passed 20 tests after replacing the bridge probe's fixed startup delay with a bounded wait
+  for tool registration. No new end-to-end photo generation or visual fit score was measured.
+- **Manual regression:** with a new unsaved project, select Pi, connect from Model, search a
+  provider plus `vision`, choose a different model and verify its confirmation before sending.
+  For a raglan jacket compare front/back photos and a cropped open zip. Ask for closure curves
+  only. Check both mates and free face edges, no invented pocket orientation, no duplicate
+  tracks, no global pin clearing. Compare the check view, pressure and sleeve reach with the
+  baseline. Do not equate completed seams with a successful fit.
+- **References:** Dan Dedekind's [jacket](https://www.youtube.com/watch?v=OW1EFmx2QBY&t=88s)
+  (armholes and measured neckline), [hoodie](https://www.youtube.com/watch?v=RNtH0vbsLds&t=30s)
+  (symmetry and sewing direction) and [one-piece hood](https://www.youtube.com/watch?v=oEhxUDErVs4)
+  (sleeve/armhole matching and finishing). Workflow observations only, not imported assets or
+  CLO-specific parameter values.
+
+## The chat's copy buttons, folded reasoning, scroll during a selection, menus while it works; the chat's connection file comes back (`feature/assistant-chat-ux`) — 28 December 2026
+
+- **What changed (panel, `src/atelier/assistant_ui.rs`, `assistant_acp.rs`):** each message
+  has a copy button above it on hover (`assistant_copy`: an `egui::Area` in Foreground order,
+  shown while the pointer is over the message or the button; "Copied" for 1.5 s); each
+  `Entry::Thought` is an `egui::CollapsingHeader` ("Reasoning", closed by default, open while
+  it is the last entry and the agent works: the state is forced through `open` each frame,
+  and a click of the person's stands), which needed the entries to know their index
+  (`assistant_entry`/`assistant_said` take `at` and `live`) and the conversation's
+  `generation` (New chat and a resume count: egui's memory per index is per conversation). A text selection
+  dragged to an edge of the transcript scrolls it (egui's `ScrollArea` reads neither the wheel
+  nor anything else while a widget is dragged: `dragged_id().is_some()`; the delta goes through
+  `ui.scroll_with_delta_animation(.., ScrollAnimation::none())`, the wheel's smooth delta is
+  applied the same way and cleared). The agent's model and reasoning menus (`acp_menus(ui,
+  place)`, ids per place) are in the header while it works too, and beside **View** under the
+  message box. One new string ("Copied": es, zh, pt).
+- **What changed (hub, `src/atelier/agent_hub.rs`):** `Server` keeps its `Connection`;
+  `set_chat_endpoint(true)` on a running server writes the file again when it is gone or is
+  another's. Found the hard way: a window of a test whose folder another test window shared
+  took the file away when it closed; the first window's agent then answered "FashionCraft's
+  Assistant has no agent connected" to every tool call, and the panel said nothing was wrong.
+- **Measured:** the panel's 71 unit tests (one more:
+  `the_chat_connection_file_comes_back_when_it_went`), `tests/agent.rs` (13), the strict i18n
+  check; `cargo fmt --check` clean. Seen live (release, the development hook, a window captured):
+  the reasoning block is open while it is written and folded once the answer follows (a
+  first version left it open: the folding state was written under an id of its own, not the
+  header's, so the close never reached it); the composer's menus fit at a 486-point panel, and
+  in the 272-point docked panel they are hidden so **Send** stays in view, as is the header's
+  reasoning level. Not exercised live: the copy buttons and the edge scroll (they need a
+  pointer).
+- **Known limits:** the copy button of an answer copies that stretch of text only (an answer
+  with tool calls between two stretches has two buttons); the edge scroll starts 28 points
+  from the edge at 720 points a second, no acceleration; the reasoning is folded per stretch
+  (several stretches in one answer make several lines); a model changed while the agent works
+  is the adapter's `set_model`, applied by Pi to its next request.
+
 ## A project resumes its conversation, and past conversations are listed (`feature/pi-agent-resume`) — 28 December 2026
 
 - **What changed:** the adapter (`agent-pi/acp/fashioncraft-acp.mjs`) keeps the project a

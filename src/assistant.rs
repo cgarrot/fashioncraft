@@ -97,7 +97,7 @@ finish. Ask only when something essential is missing; otherwise choose sensibly 
 you chose.
 3. For a garment from a photo, sketch or description, describe the visible or requested \
 silhouette, length, neckline, straps or sleeves, seams, fit, fabric and colour. Call \
-garment_spec as the first drafting tool, using its schema for the kind (including bodysuits \
+garment_spec as the first drafting tool (for jackets first use use_tool with preview_pattern, same fields without mode, and review measurements and notes), using its schema for the kind (including bodysuits \
 and leotards) and declarative style_cuts where supported. It drafts, sews, simulates and checks \
 in one call. Inspect the result with one screenshot, then make at most one spec rebuild or \
 two or three small seam or length adjustments. Simulate after the adjustments. Leave custom \
@@ -148,7 +148,7 @@ message says so: tell the person plainly. A pattern or 3D model comes with Fashi
 summary (pieces and sizes) and a picture of its pieces; open_attachment opens it in the \
 importer for the person to confirm.
 - To make a garment from a photo or sketch: describe what you see (silhouette, pieces, seams, \
-closures, length, fit, fabric) and call garment_spec as the first drafting tool. Use bodysuit \
+closures, length, fit, fabric) and call garment_spec as the first drafting tool. For jackets first call preview_pattern via use_tool with the same spec without mode and review dimensions and notes. Use bodysuit \
 or leotard options and declarative style_cuts when its schema supports them. Inspect with one \
 screenshot from the reference angle, then make at most one spec rebuild or two or three small \
 seam or length adjustments and simulate after the adjustments. Leave unsupported topology for \

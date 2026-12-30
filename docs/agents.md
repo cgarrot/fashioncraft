@@ -27,7 +27,7 @@ its header. **Connection** sets it up:
 | Gemini (Google) | The model name, as Google lists it | Google's OpenAI-compatible address | A Gemini API key, or `GEMINI_API_KEY` |
 | Gemini (Gemini CLI) | Leave blank for the Gemini CLI default, or enter a model | Detected on this computer | Your Gemini CLI login |
 | Antigravity (Google CLI) | Leave blank for the Antigravity default, or enter a model | Detected on this computer | Your Antigravity CLI (`agy`) login |
-| Pi (agent, ACP) | The agent's own model (nothing to type) | Detected on this computer | Your Pi login |
+| Pi (agent, ACP) | Pi · Model… in Connection or the chat header | Detected on this computer | Your Pi login |
 | Local model | The name your server shows, for example `ollama list` | `http://localhost:11434/v1` (Ollama); LM Studio uses `http://localhost:1234/v1` | None |
 
 Leave the address empty to use the one shown. Any service with OpenAI's chat-completions API works
@@ -86,17 +86,24 @@ Node 22 or newer and Pi (`npm install -g @earendil-works/pi-coding-agent`) with 
 signed in to; the settings page says what it found. FashionCraft's adapter ships with the app
 (`agent-pi/` beside the program in every package; a development run uses the repository's, or
 `FASHIONCRAFT_ACP_ADAPTER` names one). Pi runs with its own folder under
-FashionCraft's session folder: at the first message, FashionCraft copies your Pi's logins and
+FashionCraft's session folder: at first connection, FashionCraft copies your Pi's logins and
 default model into it, never its packages or extensions, and Pi runs there with FashionCraft's
-tools alone, so nothing of your Pi changes. The header's menus pick the model and the reasoning
-level among the ones your Pi offers; the header shows the one that answers. Its tools reach the
+tools alone, so nothing of your Pi changes. Before the first message, **Pi · Model…** starts
+an agent session without sending a prompt. Then click the current model in Connection or in
+the header. Search any combination of provider, model ID, display name and `vision` (Pi reports
+image input). The count shows matches / total. A listed model still needs a working login.
+The adapter remembers a confirmed choice. Its tools reach the
 window through the Assistant's own connection, so **Settings › AI agents** can stay off.
 Settings › Permissions apply to its steps as to the other connections': by default it asks before
 saving the project or writing a file, and the card offers Allow, Always in this project and No.
 What a tool returns as a picture (a check's view, a screenshot) shows in its card. What the
-agent says streams as it writes; its
-reasoning shows dim, one block per stretch of it; each tool call is a card you can open; what
-you type while it works waits and goes when the turn ends. **Stop** cancels the message and ends
+agent says streams as it writes; each stretch of its reasoning is a folded **Reasoning** line
+that opens by a click (open while it is written); each tool call is a card you can open; what
+you type while it works waits and goes when the turn ends. A message's copy button shows above
+it on hover (yours at the right, the agent's at the left). A text selection dragged to the top or
+bottom edge of the conversation scrolls it that way, and the wheel keeps scrolling while the
+selection is dragged. The header's model and reasoning menus (and the same two beside **View**,
+under the box) can change them while the agent works: its next step uses the new one. **Stop** cancels the message and ends
 Pi if it does not answer within 8 s. Pictures go with a message as with the other connections
 (pasted, dropped, or chosen), and **View** beside the paperclip attaches a picture of the 3D view
 as the window shows it. New chat ends Pi and forgets this project's conversation; the next
@@ -208,8 +215,15 @@ twice, after 3 and 10 seconds, and the chat says so. If it still fails, the turn
 went wrong in plain words (no JSON) and the work so far stays: write "continue" to go on. A wrong
 key, a model name or a used-up limit is not sent again.
 
+**Pi photo corrections.** Start with full front and back views, then add close-ups. The Pi
+instructions distinguish a pocket slit from a centre opening and ask for matched lengths and
+curves before finishing. `piece_detail` reports cubic controls in cm and trim IDs, including
+zipper endpoints. A trim is visual; `zipper.closed` on a seam is its configured closure fraction,
+not the measured gap. Two OGC initial-intersection failures in one turn trigger a warning and
+steering message even if face numbers differ. This is guidance, not an automatic rollback or stop.
+
 **A garment from a photo or sketch.** The Assistant describes the visible silhouette, seams,
-neckline, length, fit and fabric, then uses `garment_spec` as its first drafting tool. It uses the
+neckline, length, fit and fabric. For jackets, preview the draft with `preview_pattern` and inspect the measurements before using `garment_spec` to build it. It uses the
 kind and cut options in the tool's schema, including bodysuits, leotards and declarative
 `style_cuts` where supported. After the tool drafts, sews and simulates the garment, the Assistant
 inspects it with one `screenshot` from the reference angle. It makes at most one spec rebuild or
@@ -439,6 +453,7 @@ answers have the window's shapes, because the tools reuse `agent_ops`, `agent_ch
 | Tool | What it does |
 |---|---|
 | `draft_garment` | A base drafted from the avatar's measurements (or the defaults), with overrides in cm (the necklines drop 6.5 cm in front and 2 cm at the back): `tshirt` (kimono sleeves), `shirt` (front, back and two set-in sleeves wrapped around the arms, each cap half eased into the armhole it faces), `dress` (sleeveless A-line), `skirt`, `trousers`. `mode` `add` (the default) wears it over the garment there, which keeps its pieces and drape: it must be draped first; the new garment keeps its arrangement around the avatar, goes on an outer layer, moves up to 8 cm out where it would start inside or within 3 mm of the other cloth (a piece wrapped round the torso or neck by widening its wrap about the same axis; sleeves wrapped round an arm stay), lays out on the 2D board in a column of its own to the right of the pieces there, and its pieces are named after it ("t-shirt front"), in one undo step. `replace` drafts it instead of everything there. It warns when a piece starts touching the body. Each base is cut from a fitting fabric (a t-shirt in jersey, the others in light woven cotton), its own even when added over a garment of the same preset, and the reply names it. |
+| `preview_pattern` | Read-only draft using the same spec fields without `mode`. Reports material spans, edge lengths, curves, notes and seam differences, not a drape or a match score. For raglan controls, measurement worksheet and CPU search see [Measured jacket draft](jacket-fit.md). |
 | `garment_spec` | Builds a whole garment from a description. The model reads the visible or requested features and fills the [spec](garment-spec.md). FashionCraft drafts every piece from the avatar's measurements, sews and places them, then simulates until the cloth comes to rest or 30 s elapse. It reports what it `built`, the seams and the check, as `simulate` does. `mode` works as in `draft_garment`. After inspecting the result, the model makes at most one spec rebuild or two or three small seam or length adjustments. |
 | `create_piece` | A new piece from a rectangle or an outline of points, named. |
 | `move_points` | Moves outline points by an offset in cm. With `pieces` instead of `piece` it moves the same points of several pieces in one step (a front and a back), so the seams between them stay equal: moving one side of a sewn segment alone is refused, and the error says to do this. |

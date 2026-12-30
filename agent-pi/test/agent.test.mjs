@@ -139,10 +139,12 @@ test("bridge loads under real Pi with --no-extensions -e builtin:mcp (opt-in)", 
   fs.mkdirSync(work, { recursive: true });
   const probe = path.join(root, "probe.ts");
   fs.writeFileSync(probe, `export default function (pi: any) {
-  setTimeout(() => {
+  const timer = setInterval(() => {
     const names = (pi.getAllTools?.() || []).map((x: any) => x.name);
+    if (!names.includes("mcp__fashioncraft__simulate")) return;
+    clearInterval(timer);
     process.stderr.write("PROBE " + names.sort().join(",") + "\\n");
-  }, 800);
+  }, 100);
 }\n`);
   const proc = spawn("pi", [
     "--no-extensions", "-e", "builtin:mcp", "-e", path.resolve(HERE, "../acp/fashioncraft-acp-bridge.ts"), "-e", probe,
@@ -161,13 +163,24 @@ test("bridge loads under real Pi with --no-extensions -e builtin:mcp (opt-in)", 
     stdio: ["pipe", "pipe", "pipe"],
   });
   let stderr = "", stdout = "";
-  proc.stderr.on("data", (d) => { stderr += d; });
-  proc.stdout.on("data", (d) => { stdout += d; });
-  await new Promise((resolve) => setTimeout(resolve, 1500));
+  t.after(() => {
+    if (proc.exitCode === null && proc.signalCode === null) proc.kill();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
   const closed = once(proc, "close");
+  proc.stdout.on("data", (d) => { stdout += d; });
+  // Wait for registration rather than assuming Pi starts in 1.5 s on a busy machine.
+  await new Promise((resolve) => {
+    const timer = setTimeout(() => { proc.kill(); resolve(); }, 15_000);
+    const finish = () => { clearTimeout(timer); resolve(); };
+    proc.once("close", finish);
+    proc.stderr.on("data", (d) => {
+      stderr += d;
+      if (/^PROBE .*\n/m.test(stderr)) finish();
+    });
+  });
   proc.stdin.end();
   await closed;
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   assert.ok(!stdout.includes("extension_error"), stdout);
   const line = stderr.split("\n").find((l) => l.startsWith("PROBE ")) || "";
   for (const name of ["read_text", "mcp__fashioncraft__scene_summary", "mcp__fashioncraft__draft_garment", "mcp__fashioncraft__simulate"]) {

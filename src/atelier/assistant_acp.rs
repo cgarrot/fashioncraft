@@ -60,6 +60,10 @@ pub(super) struct AcpChat {
     opened: bool,
     /// When the adapter was started.
     started: Instant,
+    /// When the chat's connection file was last looked for, and what was said of it: an error
+    /// that lasts is said once, and looked for again later (not every second).
+    chat_checked: Instant,
+    chat_said: Option<String>,
     /// Since when the person asked to stop and the agent has not answered.
     stopping: Option<Instant>,
     /// What the agent told of itself with its last reply (`_meta`: for a Pi adapter, `pi.model`
@@ -122,6 +126,10 @@ impl AcpChat {
     pub(super) fn history_open(&self) -> bool {
         self.history_open
     }
+    /// Whether the agent's session is open (there is a model and a level to pick).
+    pub(super) fn opened(&self) -> bool {
+        self.opened
+    }
     /// What the agent told of itself under `key` (`_meta.pi.key`, or `_meta.key` for an agent
     /// that tells it flat).
     fn told(&self, key: &str) -> Option<&str> {
@@ -150,6 +158,15 @@ impl AcpChat {
             None => (Vec::new(), None),
         }
     }
+}
+
+/// Match provider, display name and native id independently, in any order.
+fn model_matches(value: &str, name: &str, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let label = format!("{value} {name}").to_lowercase();
+    query.split_whitespace().all(|word| label.contains(word))
 }
 
 /// The message as the agent takes it: its text (attached files are described in it, as for the
@@ -368,6 +385,8 @@ impl Atelier {
             list_only,
             opened: false,
             started: Instant::now(),
+            chat_checked: Instant::now(),
+            chat_said: None,
             stopping: None,
             meta: Value::Null,
             config: Vec::new(),
@@ -431,6 +450,38 @@ impl Atelier {
     /// Once a frame: what the agent wrote (at most [`FRAME_BUDGET`] messages), then what is due
     /// for showing.
     pub(super) fn acp_poll(&mut self, ctx: &egui::Context) {
+        // The chat's connection file can go while the agent runs (another window of the
+        // folder, closed, removes it): looked for every second, written again if it went.
+        if self
+            .assistant
+            .acp
+            .as_ref()
+            .is_some_and(|acp| acp.chat_checked.elapsed() >= Duration::from_secs(1))
+        {
+            let said = self
+                .assistant
+                .acp
+                .as_ref()
+                .and_then(|acp| acp.chat_said.clone());
+            let mut again = Instant::now();
+            let mut to_say = None;
+            match self.agent.set_chat_endpoint(true, ctx) {
+                Ok(()) => {}
+                Err(e) => {
+                    let problem =
+                        format!("FashionCraft could not open its connection for the agent: {e}");
+                    if said.as_deref() != Some(problem.as_str()) {
+                        self.assistant.entries.push(Entry::Problem(problem.clone()));
+                    }
+                    to_say = Some(problem);
+                    again += Duration::from_secs(10);
+                }
+            }
+            if let Some(acp) = self.acp() {
+                acp.chat_checked = again;
+                acp.chat_said = to_say;
+            }
+        }
         enum After {
             Nothing,
             Ready,
@@ -1102,20 +1153,35 @@ impl Atelier {
         }
     }
 
-    /// The header's menus while the agent is idle: its model and its reasoning level, as it
-    /// offers them (nothing to pick before it is connected).
-    pub(super) fn acp_menus(&mut self, ui: &mut egui::Ui) {
+    /// The agent's menus: its model and its reasoning level, as it offers them (nothing to pick
+    /// before it is connected). `place` tells the header's from the ones beside the message box.
+    pub(super) fn acp_menus(&mut self, ui: &mut egui::Ui, place: &str) {
         let Some(acp) = self.assistant.acp.as_ref() else {
-            ui.label(
-                egui::RichText::new(i18n::tr(self.prefs.language, "its own model"))
-                    .size(12.)
-                    .weak(),
-            );
+            // Explicit opt-in before a first message, including unsaved projects. Do not
+            // start Pi just because the user opened the settings page.
+            if ui
+                .button(format!("Pi · {}…", i18n::tr(self.prefs.language, "Model")))
+                .clicked()
+            {
+                let opening = self.assistant_opening_notes(true);
+                let at = self.assistant.entries.len();
+                self.acp_start(ui.ctx(), &opening, at, false);
+            }
+            if place == "settings"
+                && let Some(Entry::Problem(message)) = self.assistant.entries.last()
+            {
+                ui.colored_label(ui.visuals().error_fg_color, message);
+            }
             return;
         };
+        if !acp.list_only && !acp.replay_done && acp.config.is_empty() {
+            ui.spinner();
+            return;
+        }
         let lang = self.prefs.language;
         let (models, model) = acp.choices("model");
         let (levels, level) = acp.choices("thinkingLevel");
+        let level = level.or_else(|| acp.thinking().map(str::to_owned));
         let mut picked = None;
         let own = i18n::tr(lang, "its own model");
         if models.is_empty() {
@@ -1129,41 +1195,66 @@ impl Atelier {
                 .as_deref()
                 .map(fashioncraft::assistant::model_name)
                 .unwrap_or_default();
-            egui::ComboBox::from_id_salt("acp.model")
+            let search_id = egui::Id::new(("acp.model.search", place));
+            egui::ComboBox::from_id_salt(("acp.model", place))
                 .selected_text(shown)
+                .width(if place == "settings" { 190. } else { 110. })
+                .height(290.)
+                .truncate()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show_ui(ui, |ui| {
-                    // Every provider's models, as many as the person's Pi has: a search narrows.
-                    let mut search = ui.data(|data| {
-                        data.get_temp::<String>(egui::Id::new("acp.model.search"))
-                            .unwrap_or_default()
-                    });
+                    ui.set_width((ui.ctx().content_rect().width() - 36.).clamp(150., 420.));
+                    // Keep the search visible even hundreds of rows down the catalogue.
+                    let mut search =
+                        ui.data(|data| data.get_temp::<String>(search_id).unwrap_or_default());
                     ui.add(
                         egui::TextEdit::singleline(&mut search)
                             .desired_width(f32::INFINITY)
                             .hint_text(i18n::tr(lang, "Search…")),
                     );
-                    ui.data_mut(|data| {
-                        data.insert_temp(egui::Id::new("acp.model.search"), search.clone())
-                    });
+                    ui.data_mut(|data| data.insert_temp(search_id, search.clone()));
                     let needle = search.trim().to_lowercase();
-                    for (value, name) in &models {
-                        if !needle.is_empty()
-                            && !name.to_lowercase().contains(&needle)
-                            && !value.to_lowercase().contains(&needle)
-                        {
-                            continue;
-                        }
-                        if ui
-                            .selectable_label(model.as_deref() == Some(value.as_str()), name)
-                            .clicked()
-                        {
-                            picked = Some(("model", value.clone()));
-                        }
-                    }
-                });
+                    let filtered: Vec<_> = models
+                        .iter()
+                        .filter(|(id, name)| model_matches(id, name, &needle))
+                        .collect();
+                    ui.weak(format!("{} / {}", filtered.len(), models.len()));
+                    let height = ui.spacing().interact_size.y.max(
+                        ui.text_style_height(&egui::TextStyle::Button)
+                            + 2. * ui.spacing().button_padding.y,
+                    );
+                    egui::ScrollArea::vertical()
+                        .max_height(190.)
+                        .id_salt((place, &needle))
+                        .show_rows(ui, height, filtered.len(), |ui, rows| {
+                            for row in rows {
+                                let (value, name) = filtered[row];
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width(), height],
+                                        egui::Button::selectable(
+                                            model.as_deref() == Some(value.as_str()),
+                                            name,
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(value)
+                                    .clicked()
+                                {
+                                    picked = Some(("model", value.clone()));
+                                    ui.data_mut(|d| d.remove_temp::<String>(search_id));
+                                    ui.close();
+                                }
+                            }
+                        });
+                })
+                .response
+                .on_hover_text(model.as_deref().unwrap_or_default());
         }
-        if !levels.is_empty() {
-            egui::ComboBox::from_id_salt("acp.thinking")
+        // The header of a narrow panel has no room for the level: it is under the message box.
+        let narrow = place == "header" && ui.max_rect().width() < 420.;
+        if !levels.is_empty() && !narrow {
+            egui::ComboBox::from_id_salt(("acp.thinking", place))
                 .selected_text(level.clone().unwrap_or_default())
                 .show_ui(ui, |ui| {
                     for (value, name) in &levels {
@@ -1484,6 +1575,21 @@ mod tests {
     }
 
     #[test]
+    fn catalogue_search_combines_provider_and_model_words() {
+        assert!(model_matches(
+            "provider/other/model",
+            "Other Model",
+            "model provider"
+        ));
+        assert!(!model_matches(
+            "provider/other/model",
+            "Other Model",
+            "model missing"
+        ));
+        assert!(model_matches("a/b", "B", ""));
+    }
+
+    #[test]
     fn the_agent_tells_its_model_under_pi() {
         let mut chat = AcpChat {
             process: None,
@@ -1496,6 +1602,8 @@ mod tests {
             opening: String::new(),
             opened: true,
             started: Instant::now(),
+            chat_checked: Instant::now(),
+            chat_said: None,
             stopping: None,
             meta: json!({"pi": {"model": "zai/glm-5.4", "thinking": "high", "sessionId": "s"}}),
             config: Vec::new(),

@@ -16,6 +16,7 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
    not with hand-built pieces. Inspect it with `scene_summary`; refine with small tools (`edit`,
    `sew`, `add_detail`, `add_trim`, `set_fabric`, colours) rather than rebuilding. Drafted bases
    are simplified blocks (straight armholes and sleeve caps), not production patterns.
+   For photos or a correction, follow the construction order below before adding details.
 3. **Simulate, then check — once.** After a change that affects the drape, call `simulate`, then
    `check_garment` with `details: true` and `view: "front"` (one picture to verify, not several).
    Read its numbers: seams, strain, pressure and any cloth inside the body. A picture or a body
@@ -39,3 +40,80 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
    file is not permission); if access is refused, ask for the text in the message. Pictures and
    PDFs come from the person's attachments or the tools listed; never say you cannot see a
    picture you were sent.
+
+## Photo and pattern corrections
+
+- Compare the full front and back with each close-up. Identify the main opening, its top and
+  bottom stops, the hood/neck junction and any independent pocket slit. Trace each from one
+  landmark to the next. A rotated close-up does not establish a horizontal pocket. Distinguish
+  a fold from a seam and a partially open neck from a zip across the face. If unclear, leave
+  that detail out and ask one concrete question. On a correction, target the requested feature
+  on the existing pattern; do not restyle the hood or pose the cloth to fake a pattern change.
+- For a photo jacket with a prepared case, use `reference_case` first. The silhouette width includes sleeves. Inspect close-ups for separate functional openings even if a wide shot hides them. Do not equate a cap brim with the hood. A front/back pose mismatch blocks a fidelity score.
+- When material dimensions are known, call `optimize_candidate` with a jacket spec and targets_cm. Use only its closest rest draft, then `walk_seams` before construction. Neither tool proves a fit. Do not use a manufacturer's neck-to-wrist measure as a sleeve panel span. Report unsupported details and failed physical checks explicitly.
+- For woven raglan sleeves, walk front and back separately against their own mating chains (including any split at a pocket). Do not equalize front and back. Check three different things: worn reach on both arms, sleeve `hem` versus cuff `attach`, and cuff `free` circumference in the rest pattern. A short-looking sleeve with an open underarm or a cuff caught on the hand is an assembly problem first. A matching band length is not evidence of elastic gathering. Do not prescribe knit ratios for a woven casing.
+- For jackets, call `preview_pattern` before `garment_spec` with the same fields (no `mode`).
+  This is a read-only draft, not a drape or a successful build. Inspect its notes, flat_chest_cm,
+  panel anchor spans, edge lengths and seam differences. Do not equate an anchor span to a worn
+  measurement. Ask for a known length if an exact size is needed; otherwise report assumptions.
+  Use `jacket_fit` instead of `silhouette`: chest_ease_cm is added to the full bust girth. For
+  long raglan sleeves set upper_arm_cm, sleeve_extra_cm and forearm_bow_cm in the pattern, not by
+  moving the cuffs independently. sleeve_extra_cm adds to the avatar's wrist-based length; start
+  near zero, not a large extension inferred from hanging sleeves. Check the actual cuff position.
+  Compare hood_height_cm, hood_back_extra_cm and hood_face_extra_cm. For thin gathered edges use
+  hem_depth_cm and cuff_depth_cm, not a wide default rib. For a flat front and gathered back use
+  hem_ratio 1 and a lower back_hem_ratio. Use cuff_ratio below 1 only for knits.
+  For a separate stretch-knit band on a woven long raglan jacket, use cuffs rib,
+  stretch_cuffs true and explicit cuff_ratio. Check the preview fabric on both cuffs.
+  This is not a hidden elastic casing; label any such approximation and verify the drape.
+- Never assume the main zip is centred. Compare its two ends against the garment midline in
+  the full, unmirrored front view. For an offset neck stop with a centred hem, specify
+  front_opening zip, jacket_fit.zip_closed (1 closed) and zip_neck_offset_cm (negative toward
+  image left, positive right). Check the SIGN and magnitude of the measured top-level
+  zip_neck_offset_cm in preview_pattern before building. The internal seam ID front-center
+  does not imply a straight vertical opening. Check both hood base lengths and the crown seam.
+  For two opposing sliders on the same opening, use zip_bottom_open (lower stop 0 to 0.5)
+  with zip_closed (upper stop 0.5 to 1). Both are fractions from the hem including the rib band.
+  Verify two_way_stops and both seam IDs front-center and front-center-lower. Do not add a
+  second track or draw the lower slider. Each slider travels only on its own half. Do not infer
+  two sliders merely from two separate zips. For a hood with a raised zipped collar, use
+  hood_throat_cm with collar hood and both slider fields. Measure the rise from neckline to chin,
+  not from the bottom hem. The upper stop must reach the throat (1 for fully zipped). Check
+  hood height, brow projection, nape and the free face edge separately; do not stitch the face.
+  For a side-seam zip or a functional pocket slit,
+  state what the draft cannot reproduce instead of silently substituting a central zip or a
+  bright decorative stripe. Do not draw a substitute pocket zip without explicit approval.
+  Keep each preview to one hypothesis, at most three previews. Fix ignored or infeasible fields
+  before building. Never replace existing work without approval. Never report a match percentage
+  from a preview or a single view; a flat reference and a worn view are not comparable masks.
+- Work from silhouette to construction to finish. Check body length, ease, cuff and hem gathering,
+  sleeve reach and armhole curvature before trim. Read `piece_detail` on both mates: use local
+  points and `controls_cm`, not screen coordinates. Mirrored outlines can have opposite traversal.
+  Compare stitched lengths, direction and intentional ease in `scene_summary` with `lists: true`.
+  Match the hood base to the neckline; keep the face edges free unless clearly joined. Adjust a
+  matched pair, then remeasure. Do not issue dependent edits together: wait for each result.
+- A zip draft can already have a sewn centre and visual tracks. `add_trim` draws only; it does
+  not open cloth. For an adjustable closure inspect the actual seam id and `zipper` state, then
+  check `edit_ops` for `SetSeamZipper` (closed fraction, width in metres). Never sew across a
+  face opening to add teeth. Avoid duplicate tracks. Check `piece_detail.trims` for exact IDs
+  and, for zipper trims, width and endpoints. The trim lock flag warns of potential contour
+  restrictions, not a ban on all edits. Only remove a blocking trim if its reconstruction
+  is known and the change is authorized; restore it after the contour, not before. Check internal
+  lines stay inside. Never guess trim IDs, a path, or delete unrelated details to force a bend.
+- For a body change, keep the current garment, fabrics and prints. `avatar_maker` weight is
+  not kilograms. Check `placement_blocked`, `start_problem` and `scene_summary(full:true)`.
+  If resizing is requested, inspect `edit_ops` for `FitPieces` and scale matched pieces together
+  once. Applied but blocked means the resize already happened: do not scale twice. Inspect the
+  named panels and their neighbours, including both sleeves and their armholes. Adjust only
+  initial 3D placement, not the pattern, to clear overlaps. `piece_detail.placement.arrange_fields`
+  is the exact payload for `edit` op `Arrange` (metres, degrees, not the rounded cm display).
+  On a symmetric resized sleeve check the wrap axis against the new centre, radius and taper
+  against the arm; preserve unrelated fields, change one placement at a time, and recheck.
+  Never mark adaptation complete until
+  `simulate` actually advanced and `check_garment(details:true)` confirms settling, closed seams,
+  no penetration and no pressure or strain alerts, even when `ok` is true.
+- Verify the result against the same reference landmarks in the check view. A passing seam count
+  is not a silhouette match. Report `ok: false`, the worst zone and any unverified detail. On an
+  OGC initial intersection stop pulling or pinning: inspect the affected pieces and arrangement.
+  Do not repeat with other vertices, clear all pins, reset the whole scene or bypass collision
+  checks. If safe local recovery is unclear, stop and ask before disturbing the current drape.
