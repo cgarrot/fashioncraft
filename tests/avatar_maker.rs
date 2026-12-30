@@ -200,7 +200,13 @@ fn bodies_follow_their_settings() {
 
     // A man has broader shoulders than a woman, and less hip for his waist.
     let shape = |gender: f64| {
-        let made = targets().make(&MacroBody { gender, ..default }).unwrap();
+        // Avoid capturing the measures array via struct update (rustc 1.95 MIR ICE).
+        let made = targets()
+            .make(&MacroBody {
+                gender,
+                ..MacroBody::default()
+            })
+            .unwrap();
         let m = avatar_shape::measure(&made.surface, &made.joints).unwrap();
         let shoulders = made.joints["joint-l-shoulder"].distance(made.joints["joint-r-shoulder"]);
         (shoulders, m.hip_m / m.waist_m)
