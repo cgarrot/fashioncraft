@@ -165,6 +165,26 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
          refused (reset the drape with simulation.reset first).",
     ),
     (
+        "design_brief",
+        "Translate photos, sketches or words into a testable construction plan",
+        "Choose copy, interpretation or adaptation. Separate requested, visible, measured, inferred and unknown. For each view record flat vs worn, pose, crop, shoulder, underarm, waist, hem and opening endpoints. A fold is not necessarily a seam. A print is not a mechanical fabric test. Do not scale a worn photo by stature alone. Translate words into landmarks: e.g. cropped relative to waist, wide at upper arm vs cuff. Ask about the ambiguity that changes the cut most; otherwise state a reversible assumption. List base block, fabric, grain, panels, working openings, volume and assembly order. For new supported specs use preview_pattern and walk_seams. On an existing garment use preview_refit instead. Compare the same landmarks and view after fitting; report hidden construction separately.",
+    ),
+    (
+        "refit",
+        "Local bust, abdomen and hip fit on an existing garment",
+        "Record baseline with preview_refit and piece_detail. Establish the intended layers and ease. Check placement before blaming the cut. Use horizontal balance lines: a rising front hem may need front length, not a wider back. Test length before width, one hypothesis at a time. For bust projection locate the apex, preserve shoulder and neckline, distribute local length and width into a dart or princess seam where appropriate; do not force darts into a loose knit. For abdomen or hips compare front and back arcs separately. FitPieces scales whole panels, not a local bust adjustment. Preview the exact factors first. Reconcile sides, shoulders and sleeve head between notches. If the required change is unsupported, request manual work rather than silently redrafting. Preserve user pins and locks.",
+    ),
+    (
+        "drop_shoulder",
+        "Oversize knit, lowered shoulder, sleeve reach and stripes",
+        "Define the shoulder drop and wrist target independently of chest ease. Extend along the shoulder slope on both pieces, coordinate the underarm depth, reshape the sleeve head and compensate sleeve length for the new shoulder reach. Compare front and back armhole arcs to their own sleeve chains with preview_refit, not just the combined perimeter. Check stripe phase at side seams and use bends as balance clues, not proof of strain. Check neckband extension against the actual knit and head passage; no universal ratio. Inspect cuff reach and underarm pressure after draping.",
+    ),
+    (
+        "volume",
+        "Distribute volume in sleeves, peplums and pleated trousers",
+        "Decide where fullness starts and ends. For a bishop sleeve spread toward the wrist while preserving the cap; distinguish gathered shell from stretch cuff. For a peplum compare a flared continuous panel with a separate waist seam, preserving the joined waist length. For trousers distinguish leg width from fabric folded away: a simple knife pleat consumes twice its depth. Check available cloth before add_pleats; verify folded length against the yoke and waistband, pocket access and crotch balance. Compare before and after between notches. Never treat permission for unequal lengths as evidence of intentional gathers.",
+    ),
+    (
         "dress_recipes",
         "A garment from a photo or sketch",
         "Describe the silhouette, neckline, seams, length, fit and fabric you can see. Use \
@@ -196,7 +216,7 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
          settings (gender, age, muscle, weight, height, proportions, cup size, ancestry) and \
          twenty local measures. set_pose chooses a preset pose; pose_joints turns single \
          joints in degrees. Changing the body or the pose restarts the drape: simulate \
-         again, and redraft pieces drafted for another body. docs/avatar-import.md, \
+         again when clear. Preserve existing pieces and inspect preview_refit before resizing. docs/avatar-import.md, \
          docs/anny-rig.md.",
     ),
     (
@@ -241,6 +261,10 @@ mod tests {
     #[test]
     fn topics_are_found_by_name_or_word_and_name_real_tools() {
         assert!(guide("darts").contains("add_dart"));
+        assert!(guide("design brief").contains("preview_pattern"));
+        assert!(guide("refit").contains("preview_refit"));
+        assert!(guide("drop shoulder").contains("wrist"));
+        assert!(guide("volume").contains("add_pleats"));
         assert!(guide("Set-in sleeves").contains("cap"));
         assert!(guide("pocket").starts_with("details"));
         assert!(guide("").starts_with("Topics:"));

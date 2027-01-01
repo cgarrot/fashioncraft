@@ -100,6 +100,7 @@ impl<'a> Input<'a> {
 pub fn brief(report: &Value) -> Value {
     let mut out = serde_json::json!({
         "ok": report["ok"],
+        "rest_review_count": report["rest_review"]["review_count"],
         "simulated": report["simulated"],
         "problems": report["problems"],
         "seams": {
@@ -974,6 +975,7 @@ pub fn check_with_comfort(input: &Input, comfort: Option<&ComfortReport>) -> Val
         "problems": problems,
         "simulated": input.live.simulated,
         "seams": {"total": seams.len(), "open": open},
+        "rest_review": agent_ops::rest_review(input.template),
         "strain_over_limit": strained,
         "strain_limit_percent": STRAIN_LIMIT * 100.,
         "small_spots": small_spots,

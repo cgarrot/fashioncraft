@@ -539,7 +539,7 @@ pub fn tools() -> Vec<Tool> {
             "Check the garment after simulating, and call it every time you simulate: a short \
              list of problems with where each is (open seams and their gaps, strained cloth, \
              tight spots pressing on the body, cloth inside the body, a drape still moving), \
-             plus the numbers. ok true means none. With view it adds a picture from that view: only \
+             plus the numbers. ok does not clear separate 2D rest review flags; inspect preview_refit. With view it adds a picture from that view: only \
              when the result needs looking at, not on every check.",
             object(
                 json!({
@@ -584,7 +584,7 @@ pub fn tools() -> Vec<Tool> {
             "Short knowledge on demand: pattern making and sewing basics and how FashionCraft \
              does each. Topics: workflow, grain, ease, seam_allowance, notches, darts, \
              set_in_sleeves, sewing, simulation, fabrics, fit_checks, details, grading, \
-             avatar, pleats_and_folds. An empty topic lists them.",
+             avatar, pleats_and_folds, design_brief, refit, drop_shoulder, volume. An empty topic lists them.",
             object(json!({"topic": {"type": "string"}}), &[]),
             false,
         ),
@@ -841,7 +841,7 @@ pub fn gateway_tools() -> Vec<Tool> {
             "more_tools",
             "List FashionCraft's other tools (beyond the ones you have), or, with names, give \
              their full descriptions and input schemas. Run one with use_tool. They include: \
-             reference_case, optimize_candidate, walk_seams, preview_pattern, move_points, set_segment_length, add_point, add_dart, add_pleats, seam_edit, \
+             reference_case, optimize_candidate, walk_seams, preview_refit, preview_pattern, move_points, set_segment_length, add_point, add_dart, add_pleats, seam_edit, \
              place_piece, transform_piece, bend_segment, style_line, add_internal_line, \
              add_buttons, add_trim, place_graphic, attach_prop_3d, pin, grab, trace_on_body, set_fabric_parameters, measure_fabric, \
              set_avatar, set_pose, pose_joints, avatar_maker, grading, size_chart, \

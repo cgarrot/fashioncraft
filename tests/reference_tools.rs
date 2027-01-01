@@ -2,6 +2,19 @@ use fashioncraft::agent_headless::{HeadlessOptions, HeadlessSession, default_ava
 use serde_json::{Value, json};
 
 #[test]
+fn preview_refit_is_read_only_and_available_without_a_spec() {
+    let mut session =
+        HeadlessSession::empty(default_avatar_path(), HeadlessOptions::default()).unwrap();
+    let before = session.scene_summary();
+    let answer = session.call_tool("preview_refit", &json!({})).joined_text();
+    let result: Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(result["candidate"], false);
+    assert_eq!(result["active"], 0);
+    assert_eq!(result["fit_verified"], false);
+    assert_eq!(session.scene_summary(), before);
+}
+
+#[test]
 fn walk_seams_accepts_the_same_closed_spec_as_preview() {
     let tools = fashioncraft::agent::tools();
     let schema = |name: &str| &tools.iter().find(|t| t.name == name).unwrap().input_schema;

@@ -14,7 +14,9 @@ use crate::garment::{
     shapes::MirrorAxis,
     template::Panel,
 };
+mod refit;
 use glam::{DVec2, DVec3};
+pub use refit::{preview_refit, refit_feedback, rest_review};
 use serde_json::{Value, json};
 
 /// A seam counts as closed after a simulation when its widest gap is below this, metres. A
@@ -1516,6 +1518,86 @@ mod tests {
             .unwrap();
         assert_eq!(neck["faces"], "top");
         assert_eq!(neck["seam"], Value::Null);
+    }
+
+    #[test]
+    fn preview_refit_distinguishes_permission_from_balanced_notches() {
+        let mut t = shirt();
+        let i = t.seams.iter().position(|s| s.id == "side-right").unwrap();
+        t.seams[i].allow_ease = true;
+        t.seams[i].notches = vec![[0.45, 0.55]];
+        let audit = preview_refit(&t, &json!({})).unwrap();
+        let row = &audit["seams"][i];
+        assert_eq!(row["rest"]["a_minus_b_mm"], 0.0);
+        assert_eq!(row["review"], true);
+        assert_eq!(
+            row["rest"]["intervals_to_review"].as_array().unwrap().len(),
+            2
+        );
+        t.inactive_seams.insert("side-right".into());
+        assert_eq!(rest_review(&t)["inactive_skipped"], 1);
+    }
+
+    #[test]
+    fn preview_refit_respects_suppression_and_unresolved_open_tracks() {
+        use crate::garment::{pins::DeactivatedPanel, template::SeamZipper};
+        let mut t = shirt();
+        let id = t.seams[0].id.clone();
+        t.seam_zippers.insert(
+            id.clone(),
+            SeamZipper {
+                closed: 0.,
+                ..Default::default()
+            },
+        );
+        t.seams[0].a.range = [0.8, 0.2];
+        let report = preview_refit(&t, &json!({})).unwrap();
+        assert_eq!(report["open_zippers_reviewed"], 1);
+        assert_eq!(report["active"], t.seams.len() - 1);
+        assert!(report["seams"][0]["rest"].is_null());
+        t.seams[0].a.range = [0., 1.];
+        t.seams[0].a.edge = None;
+        assert!(preview_refit(&t, &json!({})).unwrap()["seams"][0]["rest"].is_null());
+        let mut tail = t.seams[0].a.clone();
+        tail.panel = "held".into();
+        t.seams[0].a_tail.push(tail);
+        t.deactivated_panels.push(DeactivatedPanel {
+            panel: "held".into(),
+            topology: String::new(),
+            targets: vec![],
+            sewing: true,
+        });
+        let report = preview_refit(&t, &json!({})).unwrap();
+        assert_eq!(report["inactive_skipped"], 1);
+        assert_eq!(report["open_zippers_reviewed"], 0);
+        assert!(
+            !report["seams"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == id)
+        );
+    }
+
+    #[test]
+    fn preview_refit_measures_the_edit_without_installing_it() {
+        let t = shirt();
+        let before = serde_json::to_value(&t).unwrap();
+        let args = json!({"scales":[["front", [1.0,1.1]]]});
+        let result = preview_refit(&t, &args).unwrap();
+        let side = result["seams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == "side-right")
+            .unwrap();
+        assert_eq!(side["before"]["review"], false);
+        assert_eq!(side["rest"]["ease_allowed"], true);
+        assert_eq!(side["review"], true);
+        assert_eq!(result["applied"], false);
+        assert!(preview_refit(&t, &json!({"scales":[["front",[1,1]],["front",[1,1]]]})).is_err());
+        assert!(preview_refit(&t, &json!({"scale":2})).is_err());
+        assert_eq!(serde_json::to_value(&t).unwrap(), before);
     }
 
     #[test]

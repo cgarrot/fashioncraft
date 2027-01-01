@@ -442,11 +442,10 @@ impl Atelier {
         } else {
             self.start_problem()
         };
-        Ok(ToolResult::text(agent_ops::edit_feedback(
-            op,
-            &self.status,
-            problem,
-            separated,
+        Ok(ToolResult::text(agent_ops::refit_feedback(
+            agent_ops::edit_feedback(op, &self.status, problem, separated),
+            &fit,
+            &self.project.template,
         )))
     }
 

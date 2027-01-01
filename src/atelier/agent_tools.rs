@@ -122,6 +122,9 @@ impl Atelier {
             "reference_case" => {
                 fashioncraft::photo_tools::reference(args).map(|v| ToolResult::json(&v))
             }
+            "preview_refit" => {
+                agent_ops::preview_refit(&self.project.template, args).map(|v| ToolResult::json(&v))
+            }
             "walk_seams" | "optimize_candidate" => {
                 fashioncraft::photo_tools::pattern(name, args, |spec| self.preview_spec(spec))
                     .map(|v| ToolResult::json(&v))

@@ -43,6 +43,9 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
 
 ## Photo and pattern corrections
 
+- For a photo, sketch or verbal design, use `guide(topic:"design_brief")` to form a short plan before drafting. Separate requested, observed, measured and inferred details. Translate adjectives into checkable landmarks, preserve functional openings and ask only about construction-changing ambiguity. Use `guide` topics `drop_shoulder` for oversized tops, `volume` for pleats, flared waists and gathered sleeves, `refit` for body changes.
+- Existing project: `preview_refit({})` walks active rest seams without a new spec. Compare each side and notch interval in millimetres. Positive `a_minus_b_mm` means A is longer. Review missing measurements and explain excess as deliberate ease, stretch, gathers, pleat intake or unresolved mismatch. `ease_allowed` is permission, not intent. `check_garment` reports this separately (`rest_review_count` or detailed `rest_review`); even a closed seam can need correction. Never claim cut readiness from `ok` alone.
+
 - Compare the full front and back with each close-up. Identify the main opening, its top and
   bottom stops, the hood/neck junction and any independent pocket slit. Trace each from one
   landmark to the next. A rotated close-up does not establish a horizontal pocket. Distinguish
@@ -104,8 +107,10 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   lines stay inside. Never guess trim IDs, a path, or delete unrelated details to force a bend.
 - For a body change, keep the current garment, fabrics and prints. `avatar_maker` weight is
   not kilograms. Check `placement_blocked`, `start_problem` and `scene_summary(full:true)`.
-  If resizing is requested, inspect `edit_ops` for `FitPieces` and scale matched pieces together
-  once. Applied but blocked means the resize already happened: do not scale twice. Inspect the
+  If resizing is requested, inspect `edit_ops` for `FitPieces`. First pass its exact fields to
+  `preview_refit` (no op wrapper). Compare `before` to `rest`, including shoulders and bands.
+  Revise the proposal before editing if it adds unexplained mismatches. Scale matched pieces
+  together once, only when appropriate. Applied but blocked means the resize already happened: do not scale twice. Inspect the
   named panels and their neighbours, including both sleeves and their armholes. Adjust only
   initial 3D placement, not the pattern, to clear overlaps. `piece_detail.placement.arrange_fields`
   is the exact payload for `edit` op `Arrange` (metres, degrees, not the rounded cm display).

@@ -475,8 +475,14 @@ pub fn tools() -> Vec<Tool> {
             object(json!({"view":{"type":"string","enum":["both","front","back"]}}),&[]), false,
         ),
         tool(
+            "preview_refit",
+            "Read-only current project seam walk in mm, including notch intervals. Pass {} for current, or FitPieces fields {scales:[[panel_id,[x_factor,y_factor]],...]} for before/after without editing. Review differences over 2 mm even with ease allowed. No placement or fit validation.",
+            object(json!({"scales":{"type":"array","minItems":1,"items":{"type":"array","minItems":2,"maxItems":2}}}), &[]),
+            false,
+        ),
+        tool(
             "walk_seams",
-            "Read-only rest sewing graph and arc length audit. Pass the same fields as preview_pattern (kind required), no mode. Lists intentional ease separately. No simulation.",
+            "Read-only rest sewing graph and arc length audit. Pass the same fields as preview_pattern (kind required), no mode. Lists permitted ease separately; verify intent. No simulation.",
             object(crate::garment_spec::schema_properties(), &["kind"]),
             false,
         ),

@@ -1463,6 +1463,9 @@ impl HeadlessSession {
             "grading" => self.grading(args),
             "draft_garment" => self.draft_garment_tool(args),
             "reference_case" => crate::photo_tools::reference(args).map(|v| ToolResult::json(&v)),
+            "preview_refit" => {
+                agent_ops::preview_refit(&self.project.template, args).map(|v| ToolResult::json(&v))
+            }
             "walk_seams" | "optimize_candidate" => {
                 crate::photo_tools::pattern(name, args, |spec| {
                     let m = measure(&self.project.avatar_path)?;
@@ -2654,11 +2657,10 @@ impl HeadlessSession {
         } else {
             self.start_problem()
         };
-        Ok(ToolResult::text(agent_ops::edit_feedback(
-            op,
-            &self.status,
-            problem,
-            separated,
+        Ok(ToolResult::text(agent_ops::refit_feedback(
+            agent_ops::edit_feedback(op, &self.status, problem, separated),
+            &fit,
+            &self.project.template,
         )))
     }
 
