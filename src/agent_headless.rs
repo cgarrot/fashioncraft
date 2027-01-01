@@ -1455,6 +1455,11 @@ impl HeadlessSession {
             "grading" => self.grading(args),
             "draft_garment" => self.draft_garment_tool(args),
             "reference_case" => crate::photo_tools::reference(args).map(|v| ToolResult::json(&v)),
+            "search_pattern_library" => {
+                agent_ops::search_pattern_library(args).map(|v| ToolResult::json(&v))
+            }
+            "inspect_construction" => agent_ops::inspect_construction(&self.project.template, args)
+                .map(|v| ToolResult::json(&v)),
             "diagnose_fit" => {
                 let report = self.garment_check();
                 Ok(ToolResult::json(&agent_check::diagnose_fit(

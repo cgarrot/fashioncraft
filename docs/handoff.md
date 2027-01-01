@@ -1,5 +1,9 @@
 # Repository handoff
 
+## Read-only pattern library
+
+`src/agent_ops/library.rs` reuses `Selection::bundled` and returns explainable construction features for the bundled examples. `search_pattern_library` and `inspect_construction` share Studio and CPU headless routes. No file paths, downloads, replacement or new solver. See [agent tools](agents.md#the-tools).
+
 ## Wardrobe-inspired offline diagnostics and presentation
 
 See [implementation plan and commands](wardrobe-roadmap.md). `evals/jacket-fit/placement_trials.py` exercises headless MCP on isolated copies, including a reset control, paired pitch trials and optional control repeat. `src/visual_mesh.rs` derives reusable presentation topology without changing the compiled garment. `examples/visual_preview.rs` and `evals/jacket-fit/visual_gallery.py` form a local preview path, not Studio integration. None of these commands approves a fit or uploads data. The remaining roadmap is planned work, not an installed Physika backend.

@@ -160,6 +160,11 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   a sleeve or side seam fault. Never assign an unattributed contact to the closest layer. Compare
   one change at a time, checking partner lengths, other hotspots, strain and side fins. Missing
   comfort evidence is not a pass. Explain intentional ease rather than eliminating it blindly.
+- For new designs, `search_pattern_library` can find bundled editable examples by text and
+  required features. Read `unmatched` and inspect `inspect_construction` with the returned
+  `template_id` before using a construction as an analogy. These are engineering fixtures, not
+  industrial blocks. For existing garments use `inspect_construction({})` on the current project.
+  Neither call installs anything. Never substitute a similar silhouette for a required opening.
 - Verify the result against the same reference landmarks in the check view. A passing seam count
   is not a silhouette match. Report `ok: false`, the worst zone and any unverified detail. On an
   OGC initial intersection stop pulling or pinning: inspect the affected pieces and arrangement.

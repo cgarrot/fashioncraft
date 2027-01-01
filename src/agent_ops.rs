@@ -14,6 +14,8 @@ use crate::garment::{
     shapes::MirrorAxis,
     template::Panel,
 };
+mod library;
+pub use library::{inspect_construction, library_features, search_pattern_library};
 mod refit;
 use glam::{DVec2, DVec3};
 pub use refit::{preview_refit, refit_feedback, rest_review};

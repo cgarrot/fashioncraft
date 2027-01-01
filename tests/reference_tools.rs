@@ -76,6 +76,53 @@ fn diagnosis_uses_active_pairs_not_nearest_outline_or_body_zone() {
 }
 
 #[test]
+fn library_search_filters_real_construction_without_installing_a_pattern() {
+    let mut session =
+        HeadlessSession::empty(default_avatar_path(), HeadlessOptions::default()).unwrap();
+    let before = session.scene_summary();
+    let mut call = |name: &str, args: Value| -> Value {
+        serde_json::from_str(&session.call_tool(name, &args).joined_text()).unwrap()
+    };
+    let all = call("search_pattern_library", json!({}));
+    let hits = all["results"].as_array().unwrap();
+    assert_eq!(hits.len(), fashioncraft::template_catalog::ENTRIES.len());
+    for hit in hits {
+        let info = call(
+            "inspect_construction",
+            json!({"template_id":hit["template_id"]}),
+        );
+        assert_eq!(info["provenance"]["license"], "MIT");
+        assert_eq!(info["features"], hit["features"]);
+        assert_eq!(
+            info["panels"].as_array().unwrap().len() as u64,
+            hit["panels"].as_u64().unwrap()
+        );
+    }
+    let dress = call(
+        "search_pattern_library",
+        json!({"query":"robe emmanchure","require":["armhole"]}),
+    );
+    assert_eq!(dress["results"][0]["template_id"], "dress");
+    let chain = call(
+        "search_pattern_library",
+        json!({"require":["chain","partial"]}),
+    );
+    assert_eq!(chain["results"][0]["template_id"], "partial-chain");
+    assert_eq!(
+        call("search_pattern_library", json!({"require":["zipper"]}))["results"],
+        json!([])
+    );
+    assert_eq!(call("inspect_construction", json!({}))["panels"], json!([]));
+    assert!(
+        fashioncraft::agent_ops::search_pattern_library(&json!({"path":"other.json"})).is_err()
+    );
+    assert!(
+        fashioncraft::agent_ops::search_pattern_library(&json!({"require":["unknown"]})).is_err()
+    );
+    assert_eq!(before, session.scene_summary());
+}
+
+#[test]
 fn walk_seams_accepts_the_same_closed_spec_as_preview() {
     let tools = fashioncraft::agent::tools();
     let schema = |name: &str| &tools.iter().find(|t| t.name == name).unwrap().input_schema;

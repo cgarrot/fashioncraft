@@ -122,6 +122,11 @@ impl Atelier {
             "reference_case" => {
                 fashioncraft::photo_tools::reference(args).map(|v| ToolResult::json(&v))
             }
+            "search_pattern_library" => {
+                agent_ops::search_pattern_library(args).map(|v| ToolResult::json(&v))
+            }
+            "inspect_construction" => agent_ops::inspect_construction(&self.project.template, args)
+                .map(|v| ToolResult::json(&v)),
             "diagnose_fit" => {
                 let report = self.garment_check();
                 Ok(ToolResult::json(&fashioncraft::agent_check::diagnose_fit(

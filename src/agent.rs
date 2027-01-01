@@ -475,6 +475,16 @@ pub fn tools() -> Vec<Tool> {
             object(json!({"view":{"type":"string","enum":["both","front","back"]}}),&[]), false,
         ),
         tool(
+            "search_pattern_library",
+            "Read-only local search of bundled editable engineering templates, not user files. Optional English or French query. All required features must match; inspect partial query matches before choosing.",
+            object(json!({"query":{"type":"string","maxLength":160},"require":{"type":"array","maxItems":12,"items":{"type":"string","enum":crate::agent_ops::library_features()}}}),&[]),false,
+        ),
+        tool(
+            "inspect_construction",
+            "Read authored panel dimensions, grain, fabric and seam references. Pass {} for current project, or template_id from search_pattern_library. No installation or simulation; dimensions are declared base bounds.",
+            object(json!({"template_id":{"type":"string"}}), &[]), false,
+        ),
+        tool(
             "diagnose_fit",
             "Read-only current drape triage. Locate measured strain and over-limit pressure near active stitches in material coordinates. Resolve assembly or simulation blockers before testing a cut. Proximity does not prove a cause.",
             object(json!({}), &[]), false,
