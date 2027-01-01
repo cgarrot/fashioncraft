@@ -5239,6 +5239,9 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
             {
                 return Err("Change the style line by a finite amount".into());
             }
+            // Normalization shifts a panel's board origin. Resolve implicit origins
+            // before any width changes, otherwise a later panel can jump to (0, 0).
+            freeze_layouts(&mut template);
             // Edges whose length may change, by panel.
             let mut changed: std::collections::BTreeSet<(String, String)> = Default::default();
             let mut touched: Vec<String> = vec![];
@@ -5338,7 +5341,12 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
             touched.dedup();
             for panel in &touched {
                 let k = index_of(&template, panel)?;
-                normalize(&mut template.panels[k]);
+                let shift = normalize_with_shift(&mut template.panels[k]);
+                // The wrap axis lives in the same local coordinates as the anchors.
+                // Preserve x-axis offsets when rebasing the material origin.
+                if let Some(wrap) = template.panel_wraps.get_mut(panel) {
+                    wrap.axis_x_m += shift.x;
+                }
             }
             for seam in &mut template.seams {
                 if seam.references().any(|r| {

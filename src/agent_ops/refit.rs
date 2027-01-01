@@ -80,7 +80,7 @@ fn review(t: &GarmentTemplate, before: Option<&GarmentTemplate>, full: bool) -> 
             row["a"] = json!(s.side(false).map(label).collect::<Vec<_>>());
             row["b"] = json!(s.side(true).map(label).collect::<Vec<_>>());
             row["reverse_b"] = json!(s.reverse_b);
-            // FitPieces changes geometry and ease permissions, not seam order or IDs.
+            // These commands change geometry and ease permissions, not seam order or IDs.
             if let Some(old) = before {
                 row["before"] = json!(measurements(old, i));
             }
@@ -104,13 +104,150 @@ pub fn refit_feedback(mut message: String, fit: &[String], t: &GarmentTemplate) 
     message
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SideShape {
+    front: String,
+    back: String,
+    front_cm: f64,
+    back_cm: f64,
+    zone: Zone,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Zone {
+    MidSide,
+    Underarm,
+}
+
+/// Positive widths add cloth, half at each side. The two panels need not receive equal shares.
+fn shape_edit(t: &GarmentTemplate, input: &Value) -> Result<Value, String> {
+    let shape: SideShape =
+        serde_json::from_value(input.clone()).map_err(|e| format!("side_shape: {e}"))?;
+    if shape.front == shape.back || (shape.front_cm == 0. && shape.back_cm == 0.) {
+        return Err(
+            "Choose distinct front and back panels and at least one nonzero width change".into(),
+        );
+    }
+    if !super::can_separate_refit(t) || !t.trims.is_empty() {
+        return Err(
+            "Use manual review for constrained or trimmed projects; do not remove holds or trims"
+                .into(),
+        );
+    }
+    let mut moves = Vec::new();
+    let mut bends = Vec::new();
+    for (id, cm) in [(&shape.front, shape.front_cm), (&shape.back, shape.back_cm)] {
+        let panel = t
+            .panels
+            .iter()
+            .find(|p| &p.id == id)
+            .ok_or_else(|| format!("Unknown panel {id}"))?;
+        if t.mirror_links
+            .iter()
+            .any(|link| &link.a == id || &link.b == id)
+        {
+            return Err(format!(
+                "{id} is mirror-linked; review both members manually"
+            ));
+        }
+        let poly = super::polygon_of(panel)?;
+        if !cm.is_finite()
+            || cm.abs() > 6.
+            || t.panel_wraps
+                .get(id)
+                .is_some_and(|w| w.taper_per_m.is_some())
+        {
+            return Err(format!(
+                "{id}: use a bodice without a tapered wrap and change its width by at most 6 cm"
+            ));
+        }
+        let mut left = None;
+        for (edge, sign) in [("side-left", -1.), ("side-right", 1.)] {
+            let i = super::segment_index(panel, edge)?;
+            let n = poly.points.len();
+            let j = (i + 1) % n;
+            let (top, bottom, adjacent) = if poly.points[i].y < poly.points[j].y {
+                (i, j, (i + n - 1) % n)
+            } else {
+                (j, i, j)
+            };
+            let (a, b) = (poly.points[top], poly.points[bottom]);
+            let neighbour = &poly.edges[adjacent];
+            if b.y - a.y < 0.10
+                || !(neighbour.starts_with("armhole-") || neighbour.starts_with("sleeve-under-"))
+            {
+                return Err(format!(
+                    "{id}.{edge} must run from an underarm toward the hem"
+                ));
+            }
+            if let Some((x, y)) = left {
+                if a.x <= x || b.x <= y {
+                    return Err(format!(
+                        "{id}: expected left and right in local pattern coordinates"
+                    ));
+                }
+            } else {
+                left = Some((a.x, b.x));
+            }
+            if cm == 0. {
+                continue;
+            }
+            let dx = sign * cm / 200.;
+            match shape.zone {
+                Zone::Underarm => moves.push(json!([id, [top], [dx, 0.]])),
+                // At t=1/2 the cubic's two interior Bernstein weights sum to 3/4.
+                Zone::MidSide => bends.push(json!([id, edge, [dx * 4. / 3., 0.]])),
+            }
+        }
+    }
+    for edge in ["side-left", "side-right"] {
+        let touches = |r: &crate::garment::seam::BoundaryRef| {
+            (r.panel == shape.front || r.panel == shape.back) && r.edge.as_deref() == Some(edge)
+        };
+        let mut seams = t.seams.iter().filter(|s| s.references().any(touches));
+        let Some(s) = seams.next() else {
+            return Err(format!("Missing side seam for {edge}"));
+        };
+        if seams.next().is_some()
+            || !s.a_tail.is_empty()
+            || !s.b_tail.is_empty()
+            || !touches(&s.a)
+            || !touches(&s.b)
+            || s.a.panel == s.b.panel
+            || s.a.range != [0., 1.]
+            || s.b.range != [0., 1.]
+            || t.inactive_seams.contains(&s.id)
+            || t.seam_tears
+                .get(&s.id)
+                .is_some_and(|tears| !tears.is_empty())
+            || t.seam_zippers.contains_key(&s.id)
+        {
+            return Err(format!(
+                "{edge} requires one active full side seam between these panels, without a zipper"
+            ));
+        }
+    }
+    Ok(json!({"op":"StyleLine","fields":{"moves":moves,"bends":bends,"scales":[]}}))
+}
+
 /// The ordinary authoring transaction on a private candidate. Never install or simulate it.
 pub fn preview_refit(t: &GarmentTemplate, args: &Value) -> Result<Value, String> {
     let fields = args.as_object().ok_or("Expected an object")?;
-    if fields.keys().any(|k| k != "scales") {
-        return Err("Only scales is accepted; omit it to inspect the current project".into());
+    if fields.len() > 1 || fields.keys().any(|k| k != "scales" && k != "side_shape") {
+        return Err(
+            "Pass scales or side_shape, not both; omit both to inspect the current project".into(),
+        );
     }
-    let candidate = if fields.contains_key("scales") {
+    let local = fields
+        .get("side_shape")
+        .map(|v| shape_edit(t, v))
+        .transpose()?;
+    let candidate = if let Some(edit) = &local {
+        let cmd = crate::agent_edit::parse("StyleLine", &edit["fields"])?;
+        Some(authoring::apply(t, cmd)?.template)
+    } else if fields.contains_key("scales") {
         let cmd = crate::agent_edit::parse("FitPieces", args)?;
         let Command::FitPieces { scales } = &cmd else {
             unreachable!()
@@ -129,6 +266,12 @@ pub fn preview_refit(t: &GarmentTemplate, args: &Value) -> Result<Value, String>
         Some(after) => review(after, Some(t), true),
         None => review(t, None, true),
     };
+    if let Some(edit) = local {
+        result["edit_if_accepted"] = edit;
+        result["scope"] = json!(
+            "Flat panel width, not body girth. Review adjoining arcs before editing. Discard this payload after any change to the project."
+        );
+    }
     result["candidate"] = json!(candidate.is_some());
     result["applied"] = json!(false);
     result["simulated"] = json!(false);

@@ -107,7 +107,15 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   lines stay inside. Never guess trim IDs, a path, or delete unrelated details to force a bend.
 - For a body change, keep the current garment, fabrics and prints. `avatar_maker` weight is
   not kilograms. Check `placement_blocked`, `start_problem` and `scene_summary(full:true)`.
-  If resizing is requested, inspect `edit_ops` for `FitPieces`. First pass its exact fields to
+  For a local width issue on a compatible two-panel top, prefer `preview_refit` with `side_shape`
+  over whole-piece scaling. Use actual front/back IDs. `front_cm` and `back_cm` are signed total
+  changes per flat panel, not per side. `mid_side` bows the sides between underarm and hem;
+  `underarm` moves the upper side endpoints and affects sleeve joins. Compare each candidate
+  to the unchanged baseline. Review ALL changed seams including armholes. Never call it a full
+  bust adjustment. If authorized and suitable, pass `edit_if_accepted` unmodified to `edit`
+  ONCE, only on the same unchanged scene; discard stale previews. Verify with `preview_refit({})`
+  and a fresh drape. Do not remove holds or trims to make the operation available.
+  If whole-panel resizing is requested, inspect `edit_ops` for `FitPieces`. First pass its exact fields to
   `preview_refit` (no op wrapper). Compare `before` to `rest`, including shoulders and bands.
   Revise the proposal before editing if it adds unexplained mismatches. Scale matched pieces
   together once, only when appropriate. Applied but blocked means the resize already happened: do not scale twice. Inspect the

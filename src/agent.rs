@@ -477,7 +477,17 @@ pub fn tools() -> Vec<Tool> {
         tool(
             "preview_refit",
             "Read-only current project seam walk in mm, including notch intervals. Pass {} for current, or FitPieces fields {scales:[[panel_id,[x_factor,y_factor]],...]} for before/after without editing. Review differences over 2 mm even with ease allowed. No placement or fit validation.",
-            object(json!({"scales":{"type":"array","minItems":1,"items":{"type":"array","minItems":2,"maxItems":2}}}), &[]),
+            object(json!({
+                "scales":{"type":"array","minItems":1,"items":{"type":"array","minItems":2,"maxItems":2}},
+                "side_shape": {"type":"object","additionalProperties":false,
+                    "description":"Instead of scales, change local flat widths on two bodice pieces without tapered wraps joined at side-left and side-right. Signed cm per panel, split equally at both sides. mid_side bows the side at cubic t=0.5; underarm moves only its upper anchor. Review all seams before sending edit_if_accepted to edit on the unchanged project.",
+                    "required":["front","back","zone","front_cm","back_cm"],"properties":{
+                        "front":{"type":"string"},"back":{"type":"string"},
+                        "zone":{"type":"string","enum":["mid_side","underarm"]},
+                        "front_cm":{"type":"number","minimum":-6,"maximum":6},
+                        "back_cm":{"type":"number","minimum":-6,"maximum":6}
+                    }}
+            }), &[]),
             false,
         ),
         tool(

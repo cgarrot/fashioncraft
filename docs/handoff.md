@@ -1,5 +1,9 @@
 # Repository handoff
 
+## Local bodice width trials (feature/agent-pattern-audit)
+
+`preview_refit.side_shape` builds a disposable `StyleLine` edit for local side curvature or underarm width. Use only on the unchanged document and review rest mismatches before and after. No new persisted command, automatic fit or unrestricted slash-and-spread. `StyleLine` now resolves implicit board origins before normalization so editing the back does not move it over the front. See [agent workflow](agents.md) for restrictions.
+
 ## Read-only refit review (feature/agent-pattern-audit)
 
 `preview_refit` inspects active project seams or compiles a private FitPieces candidate with the same authoring transaction. The 2 mm review threshold is independent of the live gap and solver. Check bands, gathers and notch intervals even if ease was permitted automatically. No new persisted intent, changes to simulation, automatic placement repair or guarantee of sewability. See [agent workflow](agents.md). The new on-demand guide topics distill independent workflows informed by [reference analysis](https://youtu.be/XozpismQx9Y), [fit analysis](https://youtu.be/3rEytt-mMYM), [dropped shoulders](https://youtu.be/GNKLTLlLkiA), [bust adjustment](https://youtu.be/U20AspyspdY), [sleeve volume](https://youtu.be/V4s4l9odAJ4) and [pleated trousers](https://youtu.be/FL6T9p6yyRA). These are not measurements of any specific product.
