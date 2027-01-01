@@ -131,6 +131,9 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   with a reset control. `placement_trial` describes initial positions only. Do not force a blocked
   edit. Simulate anew and inspect both wrists, underarms and seam closure. Do not infer a better
   pattern from a better starting pose. Pitch and slope trials exclude graded projects.
+  When reviewing a `fashioncraft.placement-trials/1` report, compare every arm and the repeated
+  control, including the opposite sleeve. Never rank incomplete assemblies by pressure. Visual-only
+  subdivision and cached poses are not new simulations or evidence of improved fit.
   `preview_refit` with `bust_darts` is an alternative length trial for a simple full front:
   it lowers the hem and adds TWO visible cut-and-sewn side darts, not width. Use measured or
   explicitly proposed dart tip positions, short of the bust points, and compare the side chains,

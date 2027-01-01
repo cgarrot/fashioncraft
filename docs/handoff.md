@@ -1,5 +1,9 @@
 # Repository handoff
 
+## Wardrobe-inspired offline diagnostics and presentation
+
+See [implementation plan and commands](wardrobe-roadmap.md). `evals/jacket-fit/placement_trials.py` exercises headless MCP on isolated copies, including a reset control, paired pitch trials and optional control repeat. `src/visual_mesh.rs` derives reusable presentation topology without changing the compiled garment. `examples/visual_preview.rs` and `evals/jacket-fit/visual_gallery.py` form a local preview path, not Studio integration. None of these commands approves a fit or uploads data. The remaining roadmap is planned work, not an installed Physika backend.
+
 ## Isolated sleeve placement trials
 
 `preview_refit.sleeve_pitch` uses `PanelWrap::bend` and `transform_placement` around one crown, returning an absolute `Arrange` edit. It does not change the pattern or predict collision clearance. The displacement is for the authored initial placement; a new drape is required. Both this and `shoulder_slope` now reject graded projects to avoid mixing base anchors with compiled sizes. See [agent tools](agents.md#the-tools).
