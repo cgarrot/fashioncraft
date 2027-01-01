@@ -1,5 +1,9 @@
 # Repository handoff
 
+## Coordinated straight shoulder and sleeve-cap trials
+
+`preview_refit.shoulder_slope` in `src/agent_ops/refit/shoulder.rs` follows each sewn shoulder endpoint to the appropriate sleeve crown. It preserves shoulder lengths and the signed ease of each straight cap half independently. The six anchor moves form one `StyleLine` edit. This does not infer a body slope, rotate sleeves in space or guarantee that placement survives a tapered wrap. See [agent tools](agents.md#the-tools) for limits.
+
 ## Fit diagnosis for agents
 
 `src/agent_check/diagnosis.rs` maps local strain flags and over-limit BodyComfort hotspots to discrete compiled stitch pairs, including each partner point. The read-only `diagnose_fit` snapshot never authorizes pattern advice. A flagged simulation can return suggested tests under `check.diagnosis` only after advancing to rest without assembly or comfort blockers. Pressure attribution is approximate; ambiguous contacts do not select a panel. See [agent tools](agents.md#the-tools) for limits and `tests/reference_tools.rs` for snapshot, inactive seam and ambiguous contact checks. No change to physical thresholds or solver behavior.

@@ -493,6 +493,9 @@ pub fn tools() -> Vec<Tool> {
                         "tip_y_cm":{"type":"number","minimum":5,"maximum":65,"description":"Down from the highest front contour anchor"},
                         "mouth_drop_cm":{"type":"number","minimum":2,"maximum":25,"description":"From each underarm along the side to the upper leg"}
                     }},
+                "shoulder_slope":{"type":"object","additionalProperties":false,"required":["front","back","drop_cm"],
+                    "description":"Use alone. Lower (+) or raise (-) both outer shoulders by 0.1–1.5 cm, preserving shoulder length and matching two straight sleeve caps to new armholes. Fixed underarm and neck anchors. Not a 3D placement adjustment.",
+                    "properties":{"front":{"type":"string"},"back":{"type":"string"},"drop_cm":{"type":"number","minimum":-1.5,"maximum":1.5}}},
                 "side_shape": {"type":"object","additionalProperties":false,
                     "description":"Instead of scales, change local flat widths on two bodice pieces without tapered wraps joined at side-left and side-right. Signed cm per panel, split equally at both sides. mid_side bows the side at cubic t=0.5; underarm moves its upper anchor horizontally; armhole_pivot rotates that anchor around the shoulder to preserve a straight armhole's length. Review all seams before sending edit_if_accepted to edit on the unchanged project.",
                     "required":["front","back","zone","front_cm","back_cm"],"properties":{

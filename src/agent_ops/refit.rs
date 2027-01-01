@@ -1,4 +1,5 @@
 //! Authored stitch lines, independent of placement, mesh resolution and drape gaps.
+mod shoulder;
 use super::{Command, GarmentTemplate, Value, authoring, json, label, reference_length};
 
 // Same review threshold as walk_seams, but compare before rounding.
@@ -283,16 +284,24 @@ fn shape_edit(t: &GarmentTemplate, input: &Value) -> Result<Value, String> {
 pub fn preview_refit(t: &GarmentTemplate, args: &Value) -> Result<Value, String> {
     let fields = args.as_object().ok_or("Expected an object")?;
     if fields.len() > 1
-        || fields
-            .keys()
-            .any(|k| !matches!(k.as_str(), "scales" | "side_shape" | "bust_darts"))
+        || fields.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "scales" | "side_shape" | "bust_darts" | "shoulder_slope"
+            )
+        })
     {
         return Err(
-            "Choose only one of scales, side_shape or bust_darts; pass {} to inspect the project"
+            "Choose only one of scales, side_shape, shoulder_slope or bust_darts; pass {} to inspect the project"
                 .into(),
         );
     }
-    let local = if let Some(v) = fields.get("bust_darts") {
+    let mut sleeves = None;
+    let local = if let Some(v) = fields.get("shoulder_slope") {
+        let (edit, changes) = shoulder::edit(t, v)?;
+        sleeves = Some(changes);
+        Some(edit)
+    } else if let Some(v) = fields.get("bust_darts") {
         let params = v.as_object().ok_or("bust_darts requires an object")?;
         if params.keys().any(|k| {
             !matches!(
@@ -336,7 +345,12 @@ pub fn preview_refit(t: &GarmentTemplate, args: &Value) -> Result<Value, String>
     };
     if let Some(edit) = local {
         result["edit_if_accepted"] = edit;
-        result["scope"] = if fields.contains_key("bust_darts") {
+        result["scope"] = if let Some(changes) = sleeves {
+            result["sleeves"] = changes;
+            json!(
+                "Straight shoulder slope and paired sleeve crowns only; not a 3D sleeve rotation. Tapered wraps can change placement after normalization. Check placement, grain, stripes and drape. Discard after any edit."
+            )
+        } else if fields.contains_key("bust_darts") {
             json!(
                 "Length only, with two real cut-and-sewn darts. No automatic apex inference, width gain or fit guarantee. Review new seams (before: null); discard after any edit."
             )

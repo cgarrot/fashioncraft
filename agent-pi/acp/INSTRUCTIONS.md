@@ -120,7 +120,12 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   ONCE, only on the same unchanged scene; discard stale previews. Verify with `preview_refit({})`
   and a fresh drape. Do not remove holds or trims to make the operation available.
   If a front rides up over the bust, first distinguish missing front length from missing girth or
-  placement. `preview_refit` with `bust_darts` is an alternative length trial for a simple full front:
+  placement. For a suspected shoulder slope issue, try `preview_refit` with only
+  `shoulder_slope:{front,back,drop_cm}`. Positive lowers both shoulder tips (negative raises;
+  magnitude 0.1–1.5 cm); straight armholes and two straight sleeve caps only. Check both cap
+  halves, grain, stripes and wrist reach. This adjusts crown shape, NOT 3D sleeve pitch. Inspect
+  placement after replay, especially on tapered wraps. A nearby shoulder flag alone proves no cause.
+  `preview_refit` with `bust_darts` is an alternative length trial for a simple full front:
   it lowers the hem and adds TWO visible cut-and-sewn side darts, not width. Use measured or
   explicitly proposed dart tip positions, short of the bust points, and compare the side chains,
   hem balance, pressure and strain. Never silently introduce darts into a loose knit, striped
