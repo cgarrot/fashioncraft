@@ -443,6 +443,10 @@ answers have the window's shapes, because the tools reuse `agent_ops`, `agent_ch
 
 ## The tools
 
+`diagnose_fit({})` reads the current drape without simulating or editing it. Check `stage` first: placement/simulation, body contact, settling, assembly and missing comfort evidence take priority over changing the cut. `snapshot_only` is descriptive even if `settled` is true: transferred or loaded positions do not prove a new simulation. On a flagged `simulate` response inspect `check.diagnosis`; only `local_review` after advancement to rest can suggest comparisons, never a proven cause or an automatic edit.
+
+Each issue distinguishes measured values from an approximate pattern location. Strain uses one vertex of the peak triangle. Pressure uses a nearest vertex on the inferred panel; missing or inconsistent panel attribution suppresses coordinates, stitches and suggestions. A nearest cloth location marked `nearest_cloth_only_not_attributed` in the detailed check is not a panel diagnosis. `stitches.nearest` lists up to three distinct active joins with paired points within 2 cm on the issue side in material space, not 3D proximity. This search radius is not a tolerance. Sparse samples can miss a nearby edge. Compare up to six issues per kind, highest ratios first; check `truncated`, `side_fins`, open seams and `check_garment(details:true)` for context. Walk identified joins with `preview_refit` before proposing a trial.
+
 **Looking**
 
 | Tool | What it does |

@@ -1,5 +1,9 @@
 # Repository handoff
 
+## Fit diagnosis for agents
+
+`src/agent_check/diagnosis.rs` maps local strain flags and over-limit BodyComfort hotspots to discrete compiled stitch pairs, including each partner point. The read-only `diagnose_fit` snapshot never authorizes pattern advice. A flagged simulation can return suggested tests under `check.diagnosis` only after advancing to rest without assembly or comfort blockers. Pressure attribution is approximate; ambiguous contacts do not select a panel. See [agent tools](agents.md#the-tools) for limits and `tests/reference_tools.rs` for snapshot, inactive seam and ambiguous contact checks. No change to physical thresholds or solver behavior.
+
 ## Front length with paired side darts
 
 `preview_refit.bust_darts` uses the real `BustDarts` authoring command without installing its result. Replaying on an unchanged project creates two cutouts, four equal-paired legs and two new seams. The entire opposing back sides remain sewn. This changes construction and does not infer a body apex or replace an unchanged dartless knit design. See [authoring](authoring.md#paired-side-darts-for-extra-front-length) and `tests/bust_darts.rs` for restrictions and geometric invariants.

@@ -122,6 +122,13 @@ impl Atelier {
             "reference_case" => {
                 fashioncraft::photo_tools::reference(args).map(|v| ToolResult::json(&v))
             }
+            "diagnose_fit" => {
+                let report = self.garment_check();
+                Ok(ToolResult::json(&fashioncraft::agent_check::diagnose_fit(
+                    &self.scene.garment,
+                    &report,
+                )))
+            }
             "preview_refit" => {
                 agent_ops::preview_refit(&self.project.template, args).map(|v| ToolResult::json(&v))
             }
@@ -306,8 +313,14 @@ impl Atelier {
                     )
                     .collect();
                 // The check comes with it: simulate, then check_garment, was two calls each time.
-                let check = (problem.is_none())
-                    .then(|| fashioncraft::agent_check::brief(&self.garment_check()));
+                let check = problem.is_none().then(|| {
+                    let report = self.garment_check();
+                    fashioncraft::agent_check::simulation_check(
+                        &self.scene.garment,
+                        &report,
+                        rested && ramp_done && self.scene.state.time > *simulation_start_s,
+                    )
+                });
                 let next = fashioncraft::agent_check::simulation_advice(check.as_ref());
                 let mut answer = json!({
                     "execution": "studio",

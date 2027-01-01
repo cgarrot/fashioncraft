@@ -15,6 +15,67 @@ fn preview_refit_is_read_only_and_available_without_a_spec() {
 }
 
 #[test]
+fn diagnosis_is_read_only_and_refuses_to_guess_before_simulation() {
+    let mut session =
+        HeadlessSession::empty(default_avatar_path(), HeadlessOptions::default()).unwrap();
+    let before = session.scene_summary();
+    let text = session.call_tool("diagnose_fit", &json!({})).joined_text();
+    let result: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result["stage"], "placement_or_simulation");
+    assert_eq!(result["applied"], false);
+    assert_eq!(session.scene_summary(), before);
+}
+
+#[test]
+fn diagnosis_uses_active_pairs_not_nearest_outline_or_body_zone() {
+    use fashioncraft::{
+        agent_check::{diagnose_fit, simulation_check},
+        garment::presets::{GarmentKind, basic},
+    };
+    let mut t = basic(GarmentKind::Dress, 1);
+    let mut report = json!({"ok":true,"simulated":true,"pressure_measured":true,"settling":{"settled":true},
+        "seams":{"open":[]},"inside_body":[],"pressure_over_limit":[],"rest_review":{"review_count":0},
+        "strain_over_limit":[{"worst":22.4,"limit_percent":16,"where":{"piece":"back","at_cm":[72,3.5]}}],
+        "comfort":{"worst_ratio":1.0,"hotspots":[{"zone":"axilla","cause_panel":"front","over_limit":true,"ratio":1.0,"where":{"piece":"front","at_cm":[50,35]}}]}});
+    let g = t.compile().unwrap();
+    let d = diagnose_fit(&g, &report);
+    assert_eq!(d["issue_count"], 2);
+    let hit = &d["issues"][0]["stitches"]["nearest"][0];
+    assert_eq!(hit["seam"], "shoulder-right");
+    assert_eq!(hit["partner"], "front");
+    assert_eq!(hit["sample_distance_cm"], 0.0);
+    assert_eq!(d["issues"][1]["stitches"]["count"], 0);
+    assert_eq!(d["check"]["review_required"], true);
+    assert_eq!(d["stage"], "snapshot_only");
+    assert!(d["issues"][0]["suggested_test"].is_null());
+    let run = simulation_check(&g, &report, true);
+    assert!(run["diagnosis"]["issues"][0]["suggested_test"].is_string());
+    report["comfort"]["hotspots"][0]["cause_panel"] = Value::Null;
+    let unknown = simulation_check(&g, &report, true);
+    let issue = &unknown["diagnosis"]["issues"][1];
+    assert_eq!(issue["location_basis"], "unattributed_body_contact");
+    assert!(
+        issue["suggested_test"].is_null()
+            && issue["piece"].is_null()
+            && issue["stitches"].is_null()
+    );
+    t.inactive_seams.insert("shoulder-right".into());
+    assert_eq!(
+        diagnose_fit(&t.compile().unwrap(), &report)["issues"][0]["stitches"]["count"],
+        0
+    );
+    report["seams"]["open"] = json!([{"seam":"side-left","gap_mm":9}]);
+    let blocked = diagnose_fit(&g, &report);
+    assert_eq!(blocked["stage"], "assembly");
+    assert!(blocked["issues"][0]["suggested_test"].is_null());
+    report["simulation_paused"] = json!(true);
+    assert_eq!(
+        diagnose_fit(&g, &report)["stage"],
+        "placement_or_simulation"
+    );
+}
+
+#[test]
 fn walk_seams_accepts_the_same_closed_spec_as_preview() {
     let tools = fashioncraft::agent::tools();
     let schema = |name: &str| &tools.iter().find(|t| t.name == name).unwrap().input_schema;

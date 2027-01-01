@@ -139,7 +139,12 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   Never mark adaptation complete until
   `simulate` actually advanced and `check_garment(details:true)` confirms settling, closed seams,
   no penetration and no pressure or strain alerts, even when `ok` is true. When the short check
-  says `review_required`, inspect detailed hotspots and strain plus the rest review. Missing
+  says `review_required`, read `check.diagnosis` and inspect detailed hotspots, strain and rest review.
+  `diagnose_fit({})` maps an existing snapshot without edits; it cannot prove a fresh simulation.
+  Resolve stage blockers before cut changes. Use suggested tests only from a new simulation reaching
+  `local_review`. Stitch proximity is not causation. An axilla pressure reading is not necessarily
+  a sleeve or side seam fault. Never assign an unattributed contact to the closest layer. Compare
+  one change at a time, checking partner lengths, other hotspots, strain and side fins. Missing
   comfort evidence is not a pass. Explain intentional ease rather than eliminating it blindly.
 - Verify the result against the same reference landmarks in the check view. A passing seam count
   is not a silhouette match. Report `ok: false`, the worst zone and any unverified detail. On an

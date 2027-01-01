@@ -1287,9 +1287,13 @@ impl HeadlessSession {
             .filter(|s| s["closed"] == json!(false) && s["active"] != json!(false))
             .map(|s| json!({"id": s["id"], "a": s["a"], "b": s["b"], "gap_mm": s["gap_mm"]}))
             .collect();
-        let check = problem
-            .is_none()
-            .then(|| agent_check::brief(&self.garment_check()));
+        let check = problem.is_none().then(|| {
+            agent_check::simulation_check(
+                &self.scene.garment,
+                &self.garment_check(),
+                run["stopped"] == "at rest" && run["steps"].as_u64().is_some_and(|steps| steps > 0),
+            )
+        });
         let next = agent_check::simulation_advice(check.as_ref());
         let mut answer = json!({
             "execution": "headless_cpu",
@@ -1451,6 +1455,13 @@ impl HeadlessSession {
             "grading" => self.grading(args),
             "draft_garment" => self.draft_garment_tool(args),
             "reference_case" => crate::photo_tools::reference(args).map(|v| ToolResult::json(&v)),
+            "diagnose_fit" => {
+                let report = self.garment_check();
+                Ok(ToolResult::json(&agent_check::diagnose_fit(
+                    &self.scene.garment,
+                    &report,
+                )))
+            }
             "preview_refit" => {
                 agent_ops::preview_refit(&self.project.template, args).map(|v| ToolResult::json(&v))
             }

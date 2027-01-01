@@ -475,6 +475,11 @@ pub fn tools() -> Vec<Tool> {
             object(json!({"view":{"type":"string","enum":["both","front","back"]}}),&[]), false,
         ),
         tool(
+            "diagnose_fit",
+            "Read-only current drape triage. Locate measured strain and over-limit pressure near active stitches in material coordinates. Resolve assembly or simulation blockers before testing a cut. Proximity does not prove a cause.",
+            object(json!({}), &[]), false,
+        ),
+        tool(
             "preview_refit",
             "Read-only current project seam walk in mm, including notch intervals. Pass {} for current, or FitPieces fields {scales:[[panel_id,[x_factor,y_factor]],...]} for before/after without editing. Review differences over 2 mm even with ease allowed. No placement or fit validation.",
             object(json!({
