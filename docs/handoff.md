@@ -1,5 +1,9 @@
 # Repository handoff
 
+## Pattern audit integration
+
+The rest audit follows the active graded view, like compilation; failures return an unavailable count rather than zero. Refit previews on graded projects are inspection-only. Side and shoulder reshaping previews reject steam treatments rather than rebasing their material centers. Studio gates probes and fit diagnosis with simulation permissions.
+
 ## Paired transient probe
 
 `probe_drape` creates independent CPU VBD+OGC solvers for a free control and 6-step pull / 8-step release from the same paused snapshot. Studio polls a cancellable background job; headless is synchronous. Neither installs the result. See [agent tools](agents.md#the-tools). The force is a computed elastic resultant, not contact pressure. Snapshot velocity checks do not prove a new simulation since an edit.

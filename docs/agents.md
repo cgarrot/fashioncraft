@@ -242,6 +242,14 @@ whether anything is on the body yet), with **Ask for the simpler way** (it stops
 step and then asks to start from the drafted garment, simulate it and add the details after) and
 **Let it go on**. Two safety stops end a runaway loop, and the chat says which one: the same tool call failing
 5 times in a row, or 400 rounds of tools in one turn. To look at the work as it goes, turn on
+**Settings › Limits and usage › Review › Pause every N steps** (off by default): it stops after that many steps; the
+card says so, **Continue** goes on with everything so far and **Back to before the pause** puts the
+project back as it was before those steps.
+
+### Pattern review
+
+`preview_refit({})` and `check_garment` measure the size selected for simulation (`graded_view: true` for a non-base size). Graded projects support inspection only in `preview_refit`. Side and shoulder reshaping previews reject steam treatments because rebasing can relocate the stamps. Both `probe_drape` and `diagnose_fit` follow the simulation permission.
+
 For a photo or description start with `guide` topic `design_brief`. Select `refit`, `drop_shoulder` or `volume` for local fit, oversize sleeves or distribution of fullness. These are instructions, not automatic pattern transformations.
 
 `preview_refit` skips inactive seams and chains suppressed by panel deactivation. It measures full authored rest chains, counting fully open zippers separately from active seams. Unlike a raw sequence of scale operations, a preview rejects repeated panel IDs: provide one factor pair per panel. Positive `a_minus_b_mm` means side A is longer. Review differences over 2 mm in total or within a one-based interval between sewing correspondence knots (including endpoints). This is a review heuristic, not a production tolerance. A missing measurement (`rest: null`) requires investigation. `FitPieces` may permit ease even on previously matched seams. Permission does not explain intent. Review a proposed change before applying it once; a successful preview does not test 3D placement, pressure or drape. `check_garment` adds `rest_review_count` (brief) or `rest_review` (first five flagged seams in document order); these do not change the physical `ok` result.
@@ -253,10 +261,6 @@ Supported topology: two bodice pieces without tapered wraps, with full active `s
 For front length rather than width, a third alternative is `{"bust_darts":{"front":"front","back":"bodice-back","extra_cm":2,"tip_spacing_cm":26,"tip_y_cm":25,"mouth_drop_cm":5}}`. These illustrative dimensions are not sizing defaults. Measure between intended dart tips (not anatomical bust points), down from the highest front contour anchor and along each side from its underarm to the upper leg. Compare the original seams and the two new `before: null` entries. The command changes the design: obtain approval before passing `edit_if_accepted` once to `edit` on the same unchanged project. See [cut-and-sewn darts](authoring.md#cut-and-sewn-darts). Neither draped front balance nor ease is determined by the flat length increment.
 
 In short checks `review_required` supplements, not replaces, `ok`. Inspect detailed checks for localized strain, over-limit body hotspots (even if too small to affect `ok`), incomplete pressure evidence, settling and unconfirmed seam differences. A triangle pressure fallback is not the same as a body comfort assessment. Both Studio and headless simulation responses keep this guidance even when a build immediately preceded the simulation.
-
-**Settings › Limits and usage › Review › Pause every N steps** (off by default): it stops after that many steps; the
-card says so, **Continue** goes on with everything so far and **Back to before the pause** puts the
-project back as it was before those steps.
 
 **Usage.** Beside the provider's name the panel shows what this conversation has used, kept in
 memory only: new input, output and cached input tokens (12.4k in · 3.1k out · 40k cached), the

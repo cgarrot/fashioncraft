@@ -449,7 +449,9 @@ impl Kind {
             {
                 Kind::Look
             }
-            "simulate" | "screenshot" | "camera" | "check_garment" => Kind::Simulate,
+            "preview_refit" | "search_pattern_library" | "inspect_construction" => Kind::Look,
+            "simulate" | "screenshot" | "camera" | "check_garment" | "diagnose_fit"
+            | "probe_drape" => Kind::Simulate,
             "open_attachment" => Kind::Read,
             "save_project" => Kind::Save,
             "export_garment" | "render" => Kind::Export,
@@ -5845,6 +5847,14 @@ mod tests {
     fn the_agents_steps_follow_the_permissions() {
         use super::settings::{Permission, Permissions};
         let default = Permissions::default();
+        let no_sim = Permissions {
+            edit: Permission::Free,
+            simulate: Permission::Never,
+            ..Permissions::default()
+        };
+        for tool in ["probe_drape", "diagnose_fit"] {
+            assert!(gate_decision(tool, &json!({}), &no_sim, true, true).is_err());
+        }
         // Looking is free; what leaves the project asks first, by default.
         assert_eq!(
             gate_decision("scene_summary", &json!({}), &default, false, false),

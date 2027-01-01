@@ -1682,6 +1682,46 @@ mod tests {
     }
 
     #[test]
+    fn refit_reviews_active_grade_and_rejects_unsafe_shape_changes() {
+        use crate::garment::grading::{Grading, Target};
+        let mut t = shirt();
+        let base = rest_review(&t);
+        let mut grading = Grading::new("Sizes", &["S", "M"], 0).unwrap();
+        let size = grading.groups[0].sizes[1].id.clone();
+        grading.groups[0].active = Some(size.clone());
+        grading
+            .set_delta(
+                &Target::Point {
+                    panel: "front".into(),
+                    edge: "side-right".into(),
+                },
+                &size,
+                glam::DVec2::new(0., 0.015),
+            )
+            .unwrap();
+        t.grading = Some(grading);
+        let active = preview_refit(&t, &json!({})).unwrap();
+        assert_eq!(active["graded_view"], true);
+        assert!(active["review_count"].as_u64().unwrap() > base["review_count"].as_u64().unwrap());
+        assert_eq!(rest_review(&t)["review_count"], active["review_count"]);
+        assert!(preview_refit(&t, &json!({"scales":[["front",[1.1,1.0]]]})).is_err());
+        t.grading = None;
+        t.steam.push(crate::garment::steam::SteamStamp {
+            panel: "front".into(),
+            center: glam::DVec2::splat(0.1),
+            radius_m: 0.03,
+            hardness: 0.5,
+            percent: 95.,
+        });
+        for args in [
+            json!({"side_shape":{"front":"front","back":"back","zone":"mid_side","front_cm":2,"back_cm":1}}),
+            json!({"shoulder_slope":{"front":"front","back":"back","drop_cm":0.5}}),
+        ] {
+            assert!(preview_refit(&t, &args).unwrap_err().contains("steam"));
+        }
+    }
+
+    #[test]
     fn preview_refit_distinguishes_permission_from_balanced_notches() {
         let mut t = shirt();
         let i = t.seams.iter().position(|s| s.id == "side-right").unwrap();

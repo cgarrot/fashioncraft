@@ -102,8 +102,20 @@ fn review(t: &GarmentTemplate, before: Option<&GarmentTemplate>, full: bool) -> 
         "seams":rows,"note":"Full rest paths, including open zipper lengths. Null means unmeasured. Ease permission is not intent; review excess, stretch and gathers separately from 3D closure."})
 }
 
+// Use the same size selection as compilation. Never fall back to the base
+// pattern on a grading error: a null count also triggers review in brief().
+fn sized_review(t: &GarmentTemplate, full: bool) -> Result<Value, String> {
+    if let Some(grading) = &t.grading {
+        grading.validate()?;
+    }
+    let sized = crate::garment::grading::apply::view(t)?;
+    let mut report = review(sized.as_ref().unwrap_or(t), None, full);
+    report["graded_view"] = json!(sized.is_some());
+    Ok(report)
+}
+
 pub fn rest_review(t: &GarmentTemplate) -> Value {
-    review(t, None, false)
+    sized_review(t, false).unwrap_or_else(|e| json!({"review_count":null,"error":e}))
 }
 
 pub fn refit_feedback(mut message: String, fit: &[String], t: &GarmentTemplate) -> String {
@@ -296,6 +308,14 @@ pub fn preview_refit(t: &GarmentTemplate, args: &Value) -> Result<Value, String>
                 .into(),
         );
     }
+    if !fields.is_empty() && t.grading.is_some() {
+        return Err("Inspect the active size only; review graded alterations manually".into());
+    }
+    if !t.steam.is_empty()
+        && (fields.contains_key("side_shape") || fields.contains_key("shoulder_slope"))
+    {
+        return Err("Review steamed cloth manually; reshaping can move material treatments".into());
+    }
     let mut sleeves = None;
     let mut pitch = None;
     let local = if let Some(v) = fields.get("sleeve_pitch") {
@@ -346,7 +366,7 @@ pub fn preview_refit(t: &GarmentTemplate, args: &Value) -> Result<Value, String>
     };
     let mut result = match &candidate {
         Some(after) => review(after, Some(t), true),
-        None => review(t, None, true),
+        None => sized_review(t, true)?,
     };
     if let Some(edit) = local {
         result["edit_if_accepted"] = edit;
