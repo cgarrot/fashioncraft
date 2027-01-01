@@ -1,5 +1,45 @@
 # Repository handoff
 
+## Paired transient probe
+
+`probe_drape` creates independent CPU VBD+OGC solvers for a free control and 6-step pull / 8-step release from the same paused snapshot. Studio polls a cancellable background job; headless is synchronous. Neither installs the result. See [agent tools](agents.md#the-tools). The force is a computed elastic resultant, not contact pressure. Snapshot velocity checks do not prove a new simulation since an edit.
+
+## Read-only pattern library
+
+`src/agent_ops/library.rs` reuses `Selection::bundled` and returns explainable construction features for the bundled examples. `search_pattern_library` and `inspect_construction` share Studio and CPU headless routes. No file paths, downloads, replacement or new solver. See [agent tools](agents.md#the-tools).
+
+## Wardrobe-inspired offline diagnostics and presentation
+
+See [implementation plan and commands](wardrobe-roadmap.md). `evals/jacket-fit/placement_trials.py` exercises headless MCP on isolated copies, including a reset control, paired pitch trials and optional control repeat. `src/visual_mesh.rs` derives reusable presentation topology without changing the compiled garment. `examples/visual_preview.rs` and `evals/jacket-fit/visual_gallery.py` form a local preview path, not Studio integration. None of these commands approves a fit or uploads data. The remaining roadmap is planned work, not an installed Physika backend.
+
+## Isolated sleeve placement trials
+
+`preview_refit.sleeve_pitch` uses `PanelWrap::bend` and `transform_placement` around one crown, returning an absolute `Arrange` edit. It does not change the pattern or predict collision clearance. The displacement is for the authored initial placement; a new drape is required. Both this and `shoulder_slope` now reject graded projects to avoid mixing base anchors with compiled sizes. See [agent tools](agents.md#the-tools).
+
+## Coordinated straight shoulder and sleeve-cap trials
+
+`preview_refit.shoulder_slope` in `src/agent_ops/refit/shoulder.rs` follows each sewn shoulder endpoint to the appropriate sleeve crown. It preserves shoulder lengths and the signed ease of each straight cap half independently. The six anchor moves form one `StyleLine` edit. This does not infer a body slope, rotate sleeves in space or guarantee that placement survives a tapered wrap. See [agent tools](agents.md#the-tools) for limits.
+
+## Fit diagnosis for agents
+
+`src/agent_check/diagnosis.rs` maps local strain flags and over-limit BodyComfort hotspots to discrete compiled stitch pairs, including each partner point. The read-only `diagnose_fit` snapshot never authorizes pattern advice. A flagged simulation can return suggested tests under `check.diagnosis` only after advancing to rest without assembly or comfort blockers. Pressure attribution is approximate; ambiguous contacts do not select a panel. See [agent tools](agents.md#the-tools) for limits and `tests/reference_tools.rs` for snapshot, inactive seam and ambiguous contact checks. No change to physical thresholds or solver behavior.
+
+## Front length with paired side darts
+
+`preview_refit.bust_darts` uses the real `BustDarts` authoring command without installing its result. Replaying on an unchanged project creates two cutouts, four equal-paired legs and two new seams. The entire opposing back sides remain sewn. This changes construction and does not infer a body apex or replace an unchanged dartless knit design. See [authoring](authoring.md#paired-side-darts-for-extra-front-length) and `tests/bust_darts.rs` for restrictions and geometric invariants.
+
+## Straight-armhole pivot and fit feedback
+
+`preview_refit.side_shape.zone = armhole_pivot` keeps the straight shoulder-to-underarm length fixed during width trials. It rejects curved or integrated sleeve edges and excessive vertical travel. Compare adjoining seams and re-simulate; it is not an apex-based full bust adjustment. The brief check now distinguishes `review_required` (including small over-limit hotspots, missing comfort evidence and rest flags) from the legacy `ok` summary. Both adapters share the same next-step guidance. No change to physical thresholds.
+
+## Local bodice width trials (feature/agent-pattern-audit)
+
+`preview_refit.side_shape` builds a disposable `StyleLine` edit for local side curvature or underarm width. Use only on the unchanged document and review rest mismatches before and after. No new persisted command, automatic fit or unrestricted slash-and-spread. `StyleLine` now resolves implicit board origins before normalization so editing the back does not move it over the front. See [agent workflow](agents.md) for restrictions.
+
+## Read-only refit review (feature/agent-pattern-audit)
+
+`preview_refit` inspects active project seams or compiles a private FitPieces candidate with the same authoring transaction. The 2 mm review threshold is independent of the live gap and solver. Check bands, gathers and notch intervals even if ease was permitted automatically. No new persisted intent, changes to simulation, automatic placement repair or guarantee of sewability. See [agent workflow](agents.md). The new on-demand guide topics distill independent workflows informed by [reference analysis](https://youtu.be/XozpismQx9Y), [fit analysis](https://youtu.be/3rEytt-mMYM), [dropped shoulders](https://youtu.be/GNKLTLlLkiA), [bust adjustment](https://youtu.be/U20AspyspdY), [sleeve volume](https://youtu.be/V4s4l9odAJ4) and [pleated trousers](https://youtu.be/FL6T9p6yyRA). These are not measurements of any specific product.
+
 ## Agent refit after changing body (working branch)
 
 - Studio and headless `avatar_maker(make:true)` report `placement_blocked`, `start_problem` and `simulated:false`. A body replacement can succeed with an unusable garment arrangement. Previously the generic edit guard skipped a pre-existing overlap and returned a misleading ready status.

@@ -122,6 +122,39 @@ impl Atelier {
             "reference_case" => {
                 fashioncraft::photo_tools::reference(args).map(|v| ToolResult::json(&v))
             }
+            "probe_drape" => {
+                if self.playing {
+                    return Ok(ToolResult::error("Pause the settled drape before probing"));
+                }
+                match agent_ops::probe::Probe::snapshot(&self.scene, &self.settings, args)
+                    .and_then(agent_ops::probe::PendingProbe::start)
+                {
+                    Ok(job) => {
+                        return Err(Pending::Probe {
+                            job,
+                            settings: Box::new(self.settings.clone()),
+                            generation: self.generation,
+                            time: self.scene.state.time,
+                        });
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            "search_pattern_library" => {
+                agent_ops::search_pattern_library(args).map(|v| ToolResult::json(&v))
+            }
+            "inspect_construction" => agent_ops::inspect_construction(&self.project.template, args)
+                .map(|v| ToolResult::json(&v)),
+            "diagnose_fit" => {
+                let report = self.garment_check();
+                Ok(ToolResult::json(&fashioncraft::agent_check::diagnose_fit(
+                    &self.scene.garment,
+                    &report,
+                )))
+            }
+            "preview_refit" => {
+                agent_ops::preview_refit(&self.project.template, args).map(|v| ToolResult::json(&v))
+            }
             "walk_seams" | "optimize_candidate" => {
                 fashioncraft::photo_tools::pattern(name, args, |spec| self.preview_spec(spec))
                     .map(|v| ToolResult::json(&v))
@@ -266,6 +299,28 @@ impl Atelier {
                 "A step of the Assistant's agent waits for the person; nothing else runs meanwhile.",
             )),
             Pending::Base(base) => self.continue_base_tool(ctx, base),
+            Pending::Probe {
+                job,
+                generation,
+                time,
+                settings,
+            } => {
+                if self.playing
+                    || **settings != self.settings
+                    || *generation != self.generation
+                    || *time != self.scene.state.time
+                {
+                    return Some(ToolResult::error("Scene changed; discard probe"));
+                }
+                match job.result.try_recv() {
+                    Ok(Ok(value)) => Some(ToolResult::json(&value)),
+                    Ok(Err(e)) => Some(ToolResult::error(e)),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        Some(ToolResult::error("Probe stopped without a result"))
+                    }
+                }
+            }
             Pending::Simulate {
                 until,
                 seconds,
@@ -303,9 +358,15 @@ impl Atelier {
                     )
                     .collect();
                 // The check comes with it: simulate, then check_garment, was two calls each time.
-                let check = (problem.is_none())
-                    .then(|| fashioncraft::agent_check::brief(&self.garment_check()));
-                let ok = check.as_ref().is_some_and(|c| c["ok"] == json!(true));
+                let check = problem.is_none().then(|| {
+                    let report = self.garment_check();
+                    fashioncraft::agent_check::simulation_check(
+                        &self.scene.garment,
+                        &report,
+                        rested && ramp_done && self.scene.state.time > *simulation_start_s,
+                    )
+                });
+                let next = fashioncraft::agent_check::simulation_advice(check.as_ref());
                 let mut answer = json!({
                     "execution": "studio",
                     "gpu_requested": self.gpu,
@@ -321,23 +382,11 @@ impl Atelier {
                     "warnings": self.simulate_warnings(&summary),
                     "check": check,
                     "status": self.status,
-                    "next": if ok {
-                        "The check is ok: nothing to fix"
-                    } else {
-                        "Fix what check lists, then simulate again; check_garment with details \
-                         true gives every number, with view a picture"
-                    },
+                    "next": next,
                 });
                 if let Some(text) = built.take() {
                     // What was built comes first; then look at it before correcting.
                     answer["built"] = json!(text);
-                    answer["next"] = json!(if ok {
-                        "Built and checked. Take a screenshot to compare it with what was asked; \
-                         correct only what differs, two or three changes at most"
-                    } else {
-                        "Built. Fix what check lists, or take a screenshot to compare it with \
-                         what was asked; two or three corrections at most, then simulate"
-                    });
                 }
                 let mut result = ToolResult::json(&answer);
                 let _ = seconds;

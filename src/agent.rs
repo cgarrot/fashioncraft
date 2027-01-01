@@ -475,8 +475,59 @@ pub fn tools() -> Vec<Tool> {
             object(json!({"view":{"type":"string","enum":["both","front","back"]}}),&[]), false,
         ),
         tool(
+            "probe_drape",
+            "Run a short isolated CPU pull/release and free control on a resting snapshot. No scene changes. Piece ID, material [x,y] cm and world pull [x,y,z] cm of length 0.1–3. Returns displacement, seam gaps and simulated spring force, not pressure or a fit verdict.",
+            object(json!({"piece":{"type":"string"},"at_cm":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},"pull_cm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}}), &["piece","at_cm","pull_cm"]),false,
+        ),
+        tool(
+            "search_pattern_library",
+            "Read-only local search of bundled editable engineering templates, not user files. Optional English or French query. All required features must match; inspect partial query matches before choosing.",
+            object(json!({"query":{"type":"string","maxLength":160},"require":{"type":"array","maxItems":12,"items":{"type":"string","enum":crate::agent_ops::library_features()}}}),&[]),false,
+        ),
+        tool(
+            "inspect_construction",
+            "Read authored panel dimensions, grain, fabric and seam references. Pass {} for current project, or template_id from search_pattern_library. No installation or simulation; dimensions are declared base bounds.",
+            object(json!({"template_id":{"type":"string"}}), &[]), false,
+        ),
+        tool(
+            "diagnose_fit",
+            "Read-only current drape triage. Locate measured strain and over-limit pressure near active stitches in material coordinates. Resolve assembly or simulation blockers before testing a cut. Proximity does not prove a cause.",
+            object(json!({}), &[]), false,
+        ),
+        tool(
+            "preview_refit",
+            "Read-only current project seam walk in mm, including notch intervals. Pass {} for current, or FitPieces fields {scales:[[panel_id,[x_factor,y_factor]],...]} for before/after without editing. Review differences over 2 mm even with ease allowed. No placement or fit validation.",
+            object(json!({
+                "scales":{"type":"array","minItems":1,"items":{"type":"array","minItems":2,"maxItems":2}},
+                "bust_darts":{"type":"object","additionalProperties":false,
+                    "description":"Instead of scales or side_shape: add front length with two real cut-and-sewn side darts. Full front and back with single straight front sides, separate armholes and continuous hem. Supply dart tips, NOT bust points. No width gain. Only replay edit_if_accepted on unchanged project with approval.",
+                    "required":["front","back","extra_cm","tip_spacing_cm","tip_y_cm","mouth_drop_cm"],"properties":{
+                        "front":{"type":"string"},"back":{"type":"string"},
+                        "extra_cm":{"type":"number","minimum":0.5,"maximum":5},
+                        "tip_spacing_cm":{"type":"number","minimum":6,"maximum":50,"description":"Distance between the two dart tips, centred between underarms"},
+                        "tip_y_cm":{"type":"number","minimum":5,"maximum":65,"description":"Down from the highest front contour anchor"},
+                        "mouth_drop_cm":{"type":"number","minimum":2,"maximum":25,"description":"From each underarm along the side to the upper leg"}
+                    }},
+                "sleeve_pitch":{"type":"object","additionalProperties":false,"required":["panel","degrees"],
+                    "description":"Use alone. Rotate one simple free-hem sleeve's initial placement about its wrapped crown, absolute 0.1–5 degrees. Positive toward world +Z, negative away. No pattern change or collision guarantee.",
+                    "properties":{"panel":{"type":"string"},"degrees":{"type":"number","minimum":-5,"maximum":5}}},
+                "shoulder_slope":{"type":"object","additionalProperties":false,"required":["front","back","drop_cm"],
+                    "description":"Use alone. Lower (+) or raise (-) both outer shoulders by 0.1–1.5 cm, preserving shoulder length and matching two straight sleeve caps to new armholes. Fixed underarm and neck anchors. Not a 3D placement adjustment.",
+                    "properties":{"front":{"type":"string"},"back":{"type":"string"},"drop_cm":{"type":"number","minimum":-1.5,"maximum":1.5}}},
+                "side_shape": {"type":"object","additionalProperties":false,
+                    "description":"Instead of scales, change local flat widths on two bodice pieces without tapered wraps joined at side-left and side-right. Signed cm per panel, split equally at both sides. mid_side bows the side at cubic t=0.5; underarm moves its upper anchor horizontally; armhole_pivot rotates that anchor around the shoulder to preserve a straight armhole's length. Review all seams before sending edit_if_accepted to edit on the unchanged project.",
+                    "required":["front","back","zone","front_cm","back_cm"],"properties":{
+                        "front":{"type":"string"},"back":{"type":"string"},
+                        "zone":{"type":"string","enum":["mid_side","underarm","armhole_pivot"]},
+                        "front_cm":{"type":"number","minimum":-6,"maximum":6},
+                        "back_cm":{"type":"number","minimum":-6,"maximum":6}
+                    }}
+            }), &[]),
+            false,
+        ),
+        tool(
             "walk_seams",
-            "Read-only rest sewing graph and arc length audit. Pass the same fields as preview_pattern (kind required), no mode. Lists intentional ease separately. No simulation.",
+            "Read-only rest sewing graph and arc length audit. Pass the same fields as preview_pattern (kind required), no mode. Lists permitted ease separately; verify intent. No simulation.",
             object(crate::garment_spec::schema_properties(), &["kind"]),
             false,
         ),

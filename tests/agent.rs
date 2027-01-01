@@ -399,6 +399,12 @@ impl FakeLoopback {
             while !stop2.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        // Some platforms inherit the listener's nonblocking flag. Accept
+                        // can precede the first request byte; do not drop a valid client.
+                        stream.set_nonblocking(false).unwrap();
+                        stream
+                            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                            .unwrap();
                         let mut line = String::new();
                         let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
                         let Ok(request) =

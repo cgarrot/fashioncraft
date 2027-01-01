@@ -106,6 +106,12 @@ fn wait_for_within(
 
 /// A call the window started and finishes over later frames.
 pub(super) enum Pending {
+    Probe {
+        job: fashioncraft::agent_ops::probe::PendingProbe,
+        settings: Box<fashioncraft::vbd::VbdSettings>,
+        generation: u64,
+        time: f64,
+    },
     /// The simulation runs until `until`, then pauses; with `settle`, sooner once the cloth has
     /// come to rest (a few seconds after `started` at the earliest).
     Simulate {

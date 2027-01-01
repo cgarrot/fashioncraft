@@ -4804,6 +4804,10 @@ mod track_a_fix3 {
                 "keeps boundary identities stable; archived seams reattach if compatible or are dropped by RestoreArchived trial compile",
             ),
 
+            Command::BustDarts { .. } => (
+                ArchivedSeamPolicy::Kept,
+                "refuses projects with archived panels before changing any boundaries",
+            ),
             // --- Active-seam creation (may conflict on restore; handled by RestoreArchived trial compile) ---
             Command::Sew { .. }
             | Command::SewMany { .. }

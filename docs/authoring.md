@@ -57,6 +57,12 @@ Unfolding a half piece across a straight boundary (`Command::Unfold`) clears
 `cutting.fold_edge` on the resulting whole piece so neither 1:1 prints nor
 DXF exports keep an "on the fold" mark or mirror line.
 
+#### Paired side darts for extra front length
+
+`BustDarts` is a separate, single authoring transaction available through `edit` and `preview_refit`. It translates the full front hem by 0.5–5 cm. For each side, the upper mouth is placed on the original straight edge. The lower mouth is the nearer intersection of two circles: one around the tip with radius equal to the first leg, the other around the new hem endpoint with radius equal to the remaining original side length. This preserves both sewn lengths. Each front side becomes a two-segment chain under its existing seam ID, joined to the **entire** opposite back edge; the two new reversed leg seams close the cutouts. The generic `DartCutSew` operation has different opposite-edge semantics.
+
+This is a length experiment, not a full bust adjustment, width increase or automatic apex detector. Requires an ungraded full front with level underarms, separate armholes, straight unmarked sides, continuous hem and plain matching back joins. Incompatible holds, archived panels, linked geometry, attachments, tapered front wraps, conflicting IDs, outward-spreading mouths and unsafe geometry are refused. Dart positions are explicit in centimetres. Review seam matching, print continuity, placement and drape after applying; do not assume the reference has darts.
+
 ### Numeric point construction
 
 In **Edit**, select a contour point on the 2D board. The Piece inspector shows

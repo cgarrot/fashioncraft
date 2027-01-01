@@ -43,6 +43,9 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
 
 ## Photo and pattern corrections
 
+- For a photo, sketch or verbal design, use `guide(topic:"design_brief")` to form a short plan before drafting. Separate requested, observed, measured and inferred details. Translate adjectives into checkable landmarks, preserve functional openings and ask only about construction-changing ambiguity. Use `guide` topics `drop_shoulder` for oversized tops, `volume` for pleats, flared waists and gathered sleeves, `refit` for body changes.
+- Existing project: `preview_refit({})` walks active rest seams without a new spec. Compare each side and notch interval in millimetres. Positive `a_minus_b_mm` means A is longer. Review missing measurements and explain excess as deliberate ease, stretch, gathers, pleat intake or unresolved mismatch. `ease_allowed` is permission, not intent. `check_garment` reports this separately (`rest_review_count` or detailed `rest_review`); even a closed seam can need correction. Never claim cut readiness from `ok` alone.
+
 - Compare the full front and back with each close-up. Identify the main opening, its top and
   bottom stops, the hood/neck junction and any independent pocket slit. Trace each from one
   landmark to the next. A rotated close-up does not establish a horizontal pocket. Distinguish
@@ -104,8 +107,44 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   lines stay inside. Never guess trim IDs, a path, or delete unrelated details to force a bend.
 - For a body change, keep the current garment, fabrics and prints. `avatar_maker` weight is
   not kilograms. Check `placement_blocked`, `start_problem` and `scene_summary(full:true)`.
-  If resizing is requested, inspect `edit_ops` for `FitPieces` and scale matched pieces together
-  once. Applied but blocked means the resize already happened: do not scale twice. Inspect the
+  For a local width issue on a compatible two-panel top, prefer `preview_refit` with `side_shape`
+  over whole-piece scaling. Use actual front/back IDs. `front_cm` and `back_cm` are signed total
+  changes per flat panel, not per side. `mid_side` bows the sides between underarm and hem;
+  `underarm` moves the upper side endpoints and affects sleeve joins. For straight, single-edge
+  armholes, try `armhole_pivot` to preserve sleeve join lengths by rotating each underarm around
+  the shoulder end. Check vertical travel, side lengths, sleeve angle and underarm pressure:
+  matching lengths does not guarantee comfort. Do not straighten curves to force this option.
+  Compare each candidate
+  to the unchanged baseline. Review ALL changed seams including armholes. Never call it a full
+  bust adjustment. If authorized and suitable, pass `edit_if_accepted` unmodified to `edit`
+  ONCE, only on the same unchanged scene; discard stale previews. Verify with `preview_refit({})`
+  and a fresh drape. Do not remove holds or trims to make the operation available.
+  If a front rides up over the bust, first distinguish missing front length from missing girth or
+  placement. For a suspected shoulder slope issue, try `preview_refit` with only
+  `shoulder_slope:{front,back,drop_cm}`. Positive lowers both shoulder tips (negative raises;
+  magnitude 0.1–1.5 cm); straight armholes and two straight sleeve caps only. Check both cap
+  halves, grain, stripes and wrist reach. This adjusts crown shape, NOT 3D sleeve pitch. Inspect
+  placement after replay, especially on tapered wraps. A nearby shoulder flag alone proves no cause.
+  To isolate placement, use `preview_refit` with only `sleeve_pitch:{panel,degrees}` on one
+  simple free-hem sleeve (±0.1–5°, positive toward world +Z). Check orientation first. Keep the
+  cut and wrap fixed. Compare small opposite swings about the wrapped crown on separate copies,
+  with a reset control. `placement_trial` describes initial positions only. Do not force a blocked
+  edit. Simulate anew and inspect both wrists, underarms and seam closure. Do not infer a better
+  pattern from a better starting pose. Pitch and slope trials exclude graded projects.
+  When reviewing a `fashioncraft.placement-trials/1` report, compare every arm and the repeated
+  control, including the opposite sleeve. Never rank incomplete assemblies by pressure. Visual-only
+  subdivision and cached poses are not new simulations or evidence of improved fit.
+  `preview_refit` with `bust_darts` is an alternative length trial for a simple full front:
+  it lowers the hem and adds TWO visible cut-and-sewn side darts, not width. Use measured or
+  explicitly proposed dart tip positions, short of the bust points, and compare the side chains,
+  hem balance, pressure and strain. Never silently introduce darts into a loose knit, striped
+  reference or dartless design. Ask before changing construction; use a copy for experiments.
+  Apply the returned edit once only on the unchanged document. Do not substitute `add_dart` on
+  a sewn side: it can leave an unmatched interval on the opposite edge.
+  If whole-panel resizing is requested, inspect `edit_ops` for `FitPieces`. First pass its exact fields to
+  `preview_refit` (no op wrapper). Compare `before` to `rest`, including shoulders and bands.
+  Revise the proposal before editing if it adds unexplained mismatches. Scale matched pieces
+  together once, only when appropriate. Applied but blocked means the resize already happened: do not scale twice. Inspect the
   named panels and their neighbours, including both sleeves and their armholes. Adjust only
   initial 3D placement, not the pattern, to clear overlaps. `piece_detail.placement.arrange_fields`
   is the exact payload for `edit` op `Arrange` (metres, degrees, not the rounded cm display).
@@ -113,7 +152,25 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   against the arm; preserve unrelated fields, change one placement at a time, and recheck.
   Never mark adaptation complete until
   `simulate` actually advanced and `check_garment(details:true)` confirms settling, closed seams,
-  no penetration and no pressure or strain alerts, even when `ok` is true.
+  no penetration and no pressure or strain alerts, even when `ok` is true. When the short check
+  says `review_required`, read `check.diagnosis` and inspect detailed hotspots, strain and rest review.
+  `diagnose_fit({})` maps an existing snapshot without edits; it cannot prove a fresh simulation.
+  Resolve stage blockers before cut changes. Use suggested tests only from a new simulation reaching
+  `local_review`. Stitch proximity is not causation. An axilla pressure reading is not necessarily
+  a sleeve or side seam fault. Never assign an unattributed contact to the closest layer. Compare
+  one change at a time, checking partner lengths, other hotspots, strain and side fins. Missing
+  comfort evidence is not a pass. Explain intentional ease rather than eliminating it blindly.
+- To test local response after a fresh settled simulation, pause and call `probe_drape` with
+  `piece`, `at_cm` inside that panel and a small world-space `pull_cm` vector. Compare loaded
+  and released frames to control drift, seam gaps and other-panel response. This is a private
+  CPU experiment, not `grab`, pressure measurement, fabric calibration or fit approval. If
+  control drift exceeds the requested displacement, treat the test as inconclusive. Do not
+  retry a timeout blindly or use the probe to hide an assembly problem.
+- For new designs, `search_pattern_library` can find bundled editable examples by text and
+  required features. Read `unmatched` and inspect `inspect_construction` with the returned
+  `template_id` before using a construction as an analogy. These are engineering fixtures, not
+  industrial blocks. For existing garments use `inspect_construction({})` on the current project.
+  Neither call installs anything. Never substitute a similar silhouette for a required opening.
 - Verify the result against the same reference landmarks in the check view. A passing seam count
   is not a silhouette match. Report `ok: false`, the worst zone and any unverified detail. On an
   OGC initial intersection stop pulling or pinning: inspect the affected pieces and arrangement.

@@ -4,12 +4,14 @@
 //! with where it is (the piece, the part of it and the nearest segment, and the height above
 //! the floor), worked out from the document and the drape alone so it can be tested without a
 //! window.
+mod diagnosis;
 use crate::agent_ops::{self, Live, cm};
 use crate::avatar::MeshCollider;
 use crate::body_comfort::{self, ComfortReport};
 use crate::garment::template::Fabric;
 use crate::garment::{CompiledGarment, GarmentTemplate};
 use crate::ogc::OgcSettings;
+pub use diagnosis::{diagnose_fit, simulation_check};
 use glam::{DVec2, DVec3};
 use serde_json::{Value, json};
 
@@ -100,6 +102,10 @@ impl<'a> Input<'a> {
 pub fn brief(report: &Value) -> Value {
     let mut out = serde_json::json!({
         "ok": report["ok"],
+        "rest_review_count": report["rest_review"]["review_count"],
+        "strain_flag_count": report["strain_over_limit"].as_array().map(Vec::len),
+        "pressure_flag_count": report["pressure_over_limit"].as_array().map(Vec::len),
+        "pressure_measured": report["pressure_measured"],
         "simulated": report["simulated"],
         "problems": report["problems"],
         "seams": {
@@ -113,15 +119,44 @@ pub fn brief(report: &Value) -> Value {
             "peak_p95_kpa": comfort["peak_p95_kpa"],
             "worst_ratio": comfort["worst_ratio"],
             "worst_zone": comfort["worst_zone"],
+            "over_limit_hotspots": comfort["hotspots"].as_array().map(|spots| spots.iter().filter(|spot| spot["over_limit"] == true).count()),
         });
     }
     if report.get("simulation_paused").is_some() {
         out["simulation_paused"] = report["simulation_paused"].clone();
     }
-    if report["ok"] != Value::Bool(true) {
-        out["details"] = "check_garment with details true gives every number and location".into();
+    out["review_required"] = json!(
+        report["ok"] != true
+            || report["simulated"] != true
+            || report["settling"]["settled"] != true
+            || report["pressure_measured"] != true
+            || out["strain_flag_count"] != 0
+            || out["pressure_flag_count"] != 0
+            || out["rest_review_count"] != 0
+            // Legacy triangle pressure is not a zone-weighted comfort assessment.
+            || out["comfort"]["over_limit_hotspots"] != 0
+            || out["comfort"]["worst_ratio"].as_f64().is_none_or(|r| r > 1.)
+    );
+    out.as_object_mut()
+        .unwrap()
+        .retain(|_, value| !value.is_null());
+    if out["review_required"] == true {
+        out["details"] = "check_garment with details true".into();
     }
     out
+}
+
+/// Both adapters use the same guidance, including when a draft was just built.
+pub fn simulation_advice(check: Option<&Value>) -> &'static str {
+    match check {
+        None => "Inspect the simulation problem before trying again.",
+        Some(c) if c["review_required"] != false => {
+            "Use diagnose_fit to locate strain and pressure; review check_garment(details:true) for placement and settling. Inspect preview_refit for unexplained rest differences even if ok is true. Do not automatically resize or approve."
+        }
+        Some(_) => {
+            "Compare the result with the requested landmarks and view. A clear check alone does not establish fit or visual fidelity."
+        }
+    }
 }
 
 /// Pattern choices that rarely make sense, found by the segments' names (drafted pieces and
@@ -764,6 +799,12 @@ pub fn check_with_comfort(input: &Input, comfort: Option<&ComfortReport>) -> Val
             let ratio_r = round2(h.ratio);
             let at = nearest_cloth_vertex(garment, x, h.anchor, h.cause.panel())
                 .map_or_else(|| json!({}), |v| place(input, v, floor));
+            let located = h.cause.panel().is_some_and(|p| at["piece"] == p);
+            let description = if located {
+                format!("estimated near {}", where_text(&at))
+            } else {
+                "body contact (cloth panel uncertain)".to_owned()
+            };
             let piece = h
                 .cause
                 .panel()
@@ -787,6 +828,8 @@ pub fn check_with_comfort(input: &Input, comfort: Option<&ComfortReport>) -> Val
                 "over_limit": h.over_limit,
                 "cause": h.cause.label(),
                 "cause_kind": h.cause.kind_label(),
+                "cause_panel": h.cause.panel(),
+                "location_basis": if located {"nearest_vertex_on_inferred_panel"} else {"nearest_cloth_only_not_attributed"},
                 "area_cm2": round1(h.area_m2 * 1e4),
                 "share_of_piece_over_limit_percent": share_percent,
                 "force_n": round2(h.force_n),
@@ -803,7 +846,7 @@ pub fn check_with_comfort(input: &Input, comfort: Option<&ComfortReport>) -> Val
                     peak_kpa,
                     h.cause.kind_label(),
                     h.cause.label(),
-                    where_text(&entry["where"]),
+                    description,
                 ));
                 pressed.push(entry.clone());
             } else if h.ratio >= body_comfort::SHOW_RATIO || h.over_limit {
@@ -974,6 +1017,7 @@ pub fn check_with_comfort(input: &Input, comfort: Option<&ComfortReport>) -> Val
         "problems": problems,
         "simulated": input.live.simulated,
         "seams": {"total": seams.len(), "open": open},
+        "rest_review": agent_ops::rest_review(input.template),
         "strain_over_limit": strained,
         "strain_limit_percent": STRAIN_LIMIT * 100.,
         "small_spots": small_spots,
@@ -1060,10 +1104,32 @@ mod tests {
         assert!(short.get("strain_over_limit").is_none());
         assert!(short["details"].as_str().unwrap().contains("details true"));
         assert!(short.to_string().len() < full.to_string().len());
-        // All well: no pointer to details.
+        // A legacy ok without pressure evidence is not sufficient.
         let ok = brief(&json!({"ok": true, "simulated": true, "problems": [],
             "seams": {"total": 4, "open": []}, "settling": {"settled": true}}));
-        assert!(ok.get("details").is_none());
+        assert_eq!(ok["review_required"], true); // No pressure evidence.
+    }
+
+    #[test]
+    fn localized_excess_still_requires_review_when_the_coarse_check_passes() {
+        let mut full = json!({"ok":true,"simulated":true,"pressure_measured":true,"pressure_over_limit":[],"strain_over_limit":[],"rest_review":{"review_count":0},"settling":{"settled":true},"comfort":{"worst_ratio":0.9,"hotspots":[]}});
+        assert_eq!(brief(&full)["review_required"], false);
+        assert!(brief(&full).get("details").is_none());
+        full["comfort"]["worst_ratio"] = json!(1.89);
+        assert_eq!(brief(&full)["review_required"], true);
+        full["comfort"]["worst_ratio"] = json!(1.0);
+        full["comfort"]["hotspots"] = json!([{"over_limit":true}]);
+        assert_eq!(brief(&full)["review_required"], true);
+        let comfort = full["comfort"].take();
+        assert_eq!(brief(&full)["review_required"], true);
+        full["comfort"] = comfort;
+        full["comfort"]["hotspots"] = json!([]);
+        full["strain_over_limit"] = json!([{"worst":22.8}]);
+        let short = brief(&full);
+        assert_eq!(short["ok"], true);
+        assert_eq!(short["strain_flag_count"], 1);
+        assert_eq!(short["review_required"], true);
+        assert!(simulation_advice(Some(&short)).contains("check_garment"));
     }
 
     use super::*;
@@ -1430,6 +1496,14 @@ mod tests {
                 .any(|p| p.as_str().is_some_and(|s| s.starts_with("Tight ("))),
             "expected Tight problem for significant-area hotspot: {res_wide:#}"
         );
+
+        let mut seam_report = make_report(0.01, 1.30);
+        seam_report.hotspots[0].cause = body_comfort::Cause::Seam {
+            seam: "join".into(),
+        };
+        let check = brief(&check_with_comfort(&input, Some(&seam_report)));
+        let warning = check["problems"][0].as_str().unwrap();
+        assert!(warning.contains("panel uncertain") && !warning.contains("front"));
 
         // 3. Tiny area (1 cm² < 1.0%) at >= 2.0x limit (2.10x): severe peak still flags a problem.
         let severe_report = make_report(1e-4, 2.10);

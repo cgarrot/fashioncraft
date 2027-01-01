@@ -17,6 +17,7 @@ use crate::{
 };
 use glam::{DQuat, DVec2, DVec3, EulerRot};
 pub mod arrange2d;
+mod bust;
 pub mod clipboard;
 pub mod constructions;
 mod geometry;
@@ -206,6 +207,17 @@ pub enum Command {
         panel: String,
         edge: String,
         at_m: f64,
+    },
+    /// Add front length with two sewn side darts, preserving the full back joins.
+    /// All distances in cm: flat front extension, tip-to-tip spacing, tip y from
+    /// the top material anchor and mouth drop along each side from its underarm.
+    BustDarts {
+        front: String,
+        back: String,
+        extra_cm: f64,
+        tip_spacing_cm: f64,
+        tip_y_cm: f64,
+        mouth_drop_cm: f64,
     },
     /// Create an actual V-shaped cut-and-sewn dart along a straight boundary.
     /// The triangular material wedge is cut away and the two new equal-length
@@ -898,6 +910,7 @@ impl Command {
             Self::MovePointGroups { .. } => "Move point groups",
             Self::Nudge { .. } => "Nudge",
             Self::SplitBoundary { .. } => "Add point",
+            Self::BustDarts { .. } => "Paired bust darts",
             Self::DartCutSew { .. } => "Dart",
             Self::RemovePoint { .. } => "Delete point",
             Self::CurvePoint { .. } => "Curve point",
@@ -5239,6 +5252,9 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
             {
                 return Err("Change the style line by a finite amount".into());
             }
+            // Normalization shifts a panel's board origin. Resolve implicit origins
+            // before any width changes, otherwise a later panel can jump to (0, 0).
+            freeze_layouts(&mut template);
             // Edges whose length may change, by panel.
             let mut changed: std::collections::BTreeSet<(String, String)> = Default::default();
             let mut touched: Vec<String> = vec![];
@@ -5338,7 +5354,12 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
             touched.dedup();
             for panel in &touched {
                 let k = index_of(&template, panel)?;
-                normalize(&mut template.panels[k]);
+                let shift = normalize_with_shift(&mut template.panels[k]);
+                // The wrap axis lives in the same local coordinates as the anchors.
+                // Preserve x-axis offsets when rebasing the material origin.
+                if let Some(wrap) = template.panel_wraps.get_mut(panel) {
+                    wrap.axis_x_m += shift.x;
+                }
             }
             for seam in &mut template.seams {
                 if seam.references().any(|r| {
@@ -5491,6 +5512,25 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
             prune_archived_boundaries(&mut template, &panel, &[line]);
             selected = Some(panel);
             new_point = Some(index);
+        }
+        Command::BustDarts {
+            front,
+            back,
+            extra_cm,
+            tip_spacing_cm,
+            tip_y_cm,
+            mouth_drop_cm,
+        } => {
+            bust::insert(
+                &mut template,
+                &front,
+                &back,
+                extra_cm,
+                tip_spacing_cm,
+                tip_y_cm,
+                mouth_drop_cm,
+            )?;
+            selected = Some(front);
         }
         Command::DartCutSew {
             panel,

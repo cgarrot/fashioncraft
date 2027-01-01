@@ -14,7 +14,12 @@ use crate::garment::{
     shapes::MirrorAxis,
     template::Panel,
 };
+mod library;
+pub mod probe;
+pub use library::{inspect_construction, library_features, search_pattern_library};
+mod refit;
 use glam::{DVec2, DVec3};
+pub use refit::{preview_refit, refit_feedback, rest_review};
 use serde_json::{Value, json};
 
 /// A seam counts as closed after a simulation when its widest gap is below this, metres. A
@@ -1516,6 +1521,244 @@ mod tests {
             .unwrap();
         assert_eq!(neck["faces"], "top");
         assert_eq!(neck["seam"], Value::Null);
+    }
+
+    #[test]
+    fn armhole_pivot_preserves_both_straight_sleeve_joins_and_shoulders() {
+        use crate::garment::presets::{GarmentKind, basic};
+        let mut t = basic(GarmentKind::Dress, 1);
+        let request = |width: f64| json!({"side_shape":{"zone":"armhole_pivot","front":"front","back":"back","front_cm":width,"back_cm":width}});
+        let span = |g: &GarmentTemplate| {
+            let p = &g.panels[0];
+            let poly = p.polygon.as_ref().unwrap();
+            poly.points[segment_index(p, "side-right").unwrap()].x
+                - poly.points[segment_index(p, "armhole-left").unwrap()].x
+        };
+        for width in [-2., 4.] {
+            let result = preview_refit(&t, &request(width)).unwrap();
+            let edit = &result["edit_if_accepted"];
+            let cmd = crate::agent_edit::parse("StyleLine", &edit["fields"]).unwrap();
+            let after = authoring::apply(&t, cmd).unwrap().template;
+            assert!((span(&after) - span(&t) - width / 100.).abs() < 1e-10);
+            for id in ["front", "back"] {
+                for edge in [
+                    "armhole-left",
+                    "armhole-right",
+                    "shoulder-left",
+                    "shoulder-right",
+                    "hem",
+                ] {
+                    assert!((length(&after, id, edge) - length(&t, id, edge)).abs() < 1e-10);
+                }
+            }
+        }
+        t.panels[0].polygon.as_mut().unwrap().curves.insert(
+            "armhole-right".into(),
+            [DVec2::new(0.73, 0.12), DVec2::new(0.74, 0.18)],
+        );
+        assert!(
+            preview_refit(&t, &request(2.))
+                .unwrap_err()
+                .contains("straight armhole")
+        );
+        assert!(preview_refit(&shirt(), &request(2.)).is_err());
+    }
+
+    #[test]
+    fn local_shape_replays_as_one_edit_and_preserves_shoulders() {
+        let t = shirt();
+        let width = |t: &GarmentTemplate, mid: bool| {
+            let p = t.panels.iter().find(|p| p.id == "front").unwrap();
+            let poly = p.polygon.as_ref().unwrap();
+            let x = |edge: &str| {
+                let i = segment_index(p, edge).unwrap();
+                let a = poly.points[i];
+                let b = poly.points[(i + 1) % poly.points.len()];
+                if !mid {
+                    return if a.y < b.y { a.x } else { b.x };
+                }
+                let [c, d] = poly.curves.get(edge).copied().unwrap_or([a, b]);
+                (a.x + 3. * c.x + 3. * d.x + b.x) / 8.
+            };
+            x("side-right") - x("side-left")
+        };
+        for (zone, mid) in [("mid_side", true), ("underarm", false)] {
+            let result = preview_refit(&t,&json!({"side_shape":{"front":"front","back":"back","zone":zone,"front_cm":4,"back_cm":0}})).unwrap();
+            let e = &result["edit_if_accepted"];
+            let command =
+                crate::agent_edit::parse(e["op"].as_str().unwrap(), &e["fields"]).unwrap();
+            let after = authoring::apply(&t, command).unwrap().template;
+            assert!((width(&after, mid) - width(&t, mid) - 0.04).abs() < 1e-9);
+            assert!(
+                (length(&after, "front", "shoulder-right") - length(&t, "front", "shoulder-right"))
+                    .abs()
+                    < 1e-9
+            );
+            if mid {
+                assert!((width(&after, false) - width(&t, false)).abs() < 1e-9);
+            }
+            assert_eq!(rest_review(&after)["review_count"], result["review_count"]);
+            assert_eq!(result["applied"], false);
+        }
+    }
+
+    #[test]
+    fn shaping_preserves_unchanged_anchors_on_an_elliptical_wrap() {
+        let mut t = shirt();
+        let k = t.panels.iter().position(|p| p.id == "front").unwrap();
+        let req = json!({"side_shape":{"front":"front","back":"back","zone":"mid_side","front_cm":2,"back_cm":0}});
+        t.panel_wraps.insert(
+            "front".into(),
+            crate::garment::template::PanelWrap {
+                axis_x_m: 0.5,
+                radius_m: 0.3,
+                max_angle_degrees: 90.,
+                half_width_m: Some(0.196),
+                taper_per_m: None,
+            },
+        );
+        let world = |t: &GarmentTemplate| {
+            let p = &t.panels[k];
+            let q = p.polygon.as_ref().unwrap().points[0];
+            p.placement
+                .transform(t.panel_wraps["front"].bend(DVec3::new(q.x, -q.y, 0.)))
+        };
+        let e = &preview_refit(&t, &req).unwrap()["edit_if_accepted"];
+        let command = crate::agent_edit::parse("StyleLine", &e["fields"]).unwrap();
+        let after = authoring::apply(&t, command).unwrap().template;
+        assert!(world(&t).distance(world(&after)) < 1e-9);
+        t.panel_wraps.get_mut("front").unwrap().taper_per_m = Some(0.1);
+        assert!(preview_refit(&t, &req).is_err());
+    }
+
+    #[test]
+    fn shaping_preserves_the_board_position_of_an_implicit_back() {
+        let mut t = shirt();
+        for p in &mut t.panels {
+            p.layout_2d = None;
+        }
+        let k = t.panels.iter().position(|p| p.id == "back").unwrap();
+        let anchor = |t: &GarmentTemplate| {
+            authoring::layout(t, k) + t.panels[k].polygon.as_ref().unwrap().points[0]
+        };
+        for front in [0, 2] {
+            let result = preview_refit(&t,&json!({"side_shape":{"front":"front","back":"back","zone":"mid_side","front_cm":front,"back_cm":2}})).unwrap();
+            let e = &result["edit_if_accepted"];
+            let command = crate::agent_edit::parse("StyleLine", &e["fields"]).unwrap();
+            let after = authoring::apply(&t, command).unwrap().template;
+            assert!(anchor(&t).distance(anchor(&after)) < 1e-9);
+        }
+    }
+
+    #[test]
+    fn side_shape_refuses_ambiguous_or_constrained_inputs() {
+        let mut t = shirt();
+        let req = json!({"side_shape":{"front":"front","back":"back","zone":"mid_side","front_cm":2,"back_cm":1}});
+        let mut bad = req.clone();
+        bad["scales"] = json!([]);
+        assert!(preview_refit(&t, &bad).is_err());
+        bad = req.clone();
+        bad["side_shape"]["back_cm"] = json!(7);
+        assert!(preview_refit(&t, &bad).is_err());
+        t.locked_panels.insert("back".into());
+        assert!(preview_refit(&t, &req).is_err());
+        t.locked_panels.clear();
+        t.mirror_links.push(crate::garment::template::MirrorLink {
+            a: "front".into(),
+            b: "back".into(),
+            axis: MirrorAxis::X,
+        });
+        assert!(
+            preview_refit(&t, &req)
+                .unwrap_err()
+                .contains("mirror-linked")
+        );
+        t.mirror_links.clear();
+        t.seam_tears.insert("side-left".into(), vec![[0.1, 0.2]]);
+        assert!(preview_refit(&t, &req).is_err());
+        t.seam_tears.clear();
+        t.inactive_seams.insert("side-left".into());
+        assert!(preview_refit(&t, &req).is_err());
+    }
+
+    #[test]
+    fn preview_refit_distinguishes_permission_from_balanced_notches() {
+        let mut t = shirt();
+        let i = t.seams.iter().position(|s| s.id == "side-right").unwrap();
+        t.seams[i].allow_ease = true;
+        t.seams[i].notches = vec![[0.45, 0.55]];
+        let audit = preview_refit(&t, &json!({})).unwrap();
+        let row = &audit["seams"][i];
+        assert_eq!(row["rest"]["a_minus_b_mm"], 0.0);
+        assert_eq!(row["review"], true);
+        assert_eq!(
+            row["rest"]["intervals_to_review"].as_array().unwrap().len(),
+            2
+        );
+        t.inactive_seams.insert("side-right".into());
+        assert_eq!(rest_review(&t)["inactive_skipped"], 1);
+    }
+
+    #[test]
+    fn preview_refit_respects_suppression_and_unresolved_open_tracks() {
+        use crate::garment::{pins::DeactivatedPanel, template::SeamZipper};
+        let mut t = shirt();
+        let id = t.seams[0].id.clone();
+        t.seam_zippers.insert(
+            id.clone(),
+            SeamZipper {
+                closed: 0.,
+                ..Default::default()
+            },
+        );
+        t.seams[0].a.range = [0.8, 0.2];
+        let report = preview_refit(&t, &json!({})).unwrap();
+        assert_eq!(report["open_zippers_reviewed"], 1);
+        assert_eq!(report["active"], t.seams.len() - 1);
+        assert!(report["seams"][0]["rest"].is_null());
+        t.seams[0].a.range = [0., 1.];
+        t.seams[0].a.edge = None;
+        assert!(preview_refit(&t, &json!({})).unwrap()["seams"][0]["rest"].is_null());
+        let mut tail = t.seams[0].a.clone();
+        tail.panel = "held".into();
+        t.seams[0].a_tail.push(tail);
+        t.deactivated_panels.push(DeactivatedPanel {
+            panel: "held".into(),
+            topology: String::new(),
+            targets: vec![],
+            sewing: true,
+        });
+        let report = preview_refit(&t, &json!({})).unwrap();
+        assert_eq!(report["inactive_skipped"], 1);
+        assert_eq!(report["open_zippers_reviewed"], 0);
+        assert!(
+            !report["seams"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == id)
+        );
+    }
+
+    #[test]
+    fn preview_refit_measures_the_edit_without_installing_it() {
+        let t = shirt();
+        let before = serde_json::to_value(&t).unwrap();
+        let args = json!({"scales":[["front", [1.0,1.1]]]});
+        let result = preview_refit(&t, &args).unwrap();
+        let side = result["seams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == "side-right")
+            .unwrap();
+        assert_eq!(side["before"]["review"], false);
+        assert_eq!(side["rest"]["ease_allowed"], true);
+        assert_eq!(side["review"], true);
+        assert_eq!(result["applied"], false);
+        assert!(preview_refit(&t, &json!({"scales":[["front",[1,1]],["front",[1,1]]]})).is_err());
+        assert!(preview_refit(&t, &json!({"scale":2})).is_err());
+        assert_eq!(serde_json::to_value(&t).unwrap(), before);
     }
 
     #[test]

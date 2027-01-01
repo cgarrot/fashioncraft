@@ -88,6 +88,10 @@ pub struct Selection {
     pub warnings: Vec<String>,
 }
 impl Selection {
+    pub(crate) fn template(&self) -> &GarmentTemplate {
+        &self.template
+    }
+
     pub fn bundled(id: &str) -> Result<Self, String> {
         let entry = ENTRIES
             .iter()

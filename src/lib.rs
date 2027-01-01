@@ -73,4 +73,5 @@ pub mod update;
 pub mod usd_export;
 pub mod usd_import;
 pub mod vbd;
+pub mod visual_mesh;
 pub mod weld;

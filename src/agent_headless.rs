@@ -1287,10 +1287,14 @@ impl HeadlessSession {
             .filter(|s| s["closed"] == json!(false) && s["active"] != json!(false))
             .map(|s| json!({"id": s["id"], "a": s["a"], "b": s["b"], "gap_mm": s["gap_mm"]}))
             .collect();
-        let check = problem
-            .is_none()
-            .then(|| agent_check::brief(&self.garment_check()));
-        let ok = check.as_ref().is_some_and(|c| c["ok"] == json!(true));
+        let check = problem.is_none().then(|| {
+            agent_check::simulation_check(
+                &self.scene.garment,
+                &self.garment_check(),
+                run["stopped"] == "at rest" && run["steps"].as_u64().is_some_and(|steps| steps > 0),
+            )
+        });
+        let next = agent_check::simulation_advice(check.as_ref());
         let mut answer = json!({
             "execution": "headless_cpu",
             "gpu_requested": false,
@@ -1305,23 +1309,11 @@ impl HeadlessSession {
             "check": check,
             "comfort": summary["comfort"],
             "status": self.status,
-            "next": if ok {
-                "The check is ok: nothing to fix"
-            } else {
-                "Fix what check lists, then simulate again; check_garment with details true \
-                 gives every number, with view a picture"
-            },
+            "next": next,
             "note": "Headless: CPU simulation, seconds are simulated seconds",
         });
         if let Some(text) = built {
             answer["built"] = json!(text);
-            answer["next"] = json!(if ok {
-                "Built and checked. Take a screenshot to compare it with what was asked; correct \
-                 only what differs, two or three changes at most"
-            } else {
-                "Built. Fix what check lists, or take a screenshot to compare it with what was \
-                 asked; two or three corrections at most, then simulate"
-            });
         }
         let mut result = ToolResult::json(&answer);
         result.is_error = problem.is_some();
@@ -1463,6 +1455,28 @@ impl HeadlessSession {
             "grading" => self.grading(args),
             "draft_garment" => self.draft_garment_tool(args),
             "reference_case" => crate::photo_tools::reference(args).map(|v| ToolResult::json(&v)),
+            "probe_drape" => agent_ops::probe::Probe::snapshot(&self.scene, &self.settings, args)
+                .and_then(|trial| {
+                    trial
+                        .with_wall_cap(self.options.wall_seconds_cap)
+                        .run(&std::sync::atomic::AtomicBool::new(false))
+                })
+                .map(|report| ToolResult::json(&report)),
+            "search_pattern_library" => {
+                agent_ops::search_pattern_library(args).map(|v| ToolResult::json(&v))
+            }
+            "inspect_construction" => agent_ops::inspect_construction(&self.project.template, args)
+                .map(|v| ToolResult::json(&v)),
+            "diagnose_fit" => {
+                let report = self.garment_check();
+                Ok(ToolResult::json(&agent_check::diagnose_fit(
+                    &self.scene.garment,
+                    &report,
+                )))
+            }
+            "preview_refit" => {
+                agent_ops::preview_refit(&self.project.template, args).map(|v| ToolResult::json(&v))
+            }
             "walk_seams" | "optimize_candidate" => {
                 crate::photo_tools::pattern(name, args, |spec| {
                     let m = measure(&self.project.avatar_path)?;
@@ -2654,11 +2668,10 @@ impl HeadlessSession {
         } else {
             self.start_problem()
         };
-        Ok(ToolResult::text(agent_ops::edit_feedback(
-            op,
-            &self.status,
-            problem,
-            separated,
+        Ok(ToolResult::text(agent_ops::refit_feedback(
+            agent_ops::edit_feedback(op, &self.status, problem, separated),
+            &fit,
+            &self.project.template,
         )))
     }
 
