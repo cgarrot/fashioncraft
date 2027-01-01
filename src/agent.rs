@@ -493,6 +493,9 @@ pub fn tools() -> Vec<Tool> {
                         "tip_y_cm":{"type":"number","minimum":5,"maximum":65,"description":"Down from the highest front contour anchor"},
                         "mouth_drop_cm":{"type":"number","minimum":2,"maximum":25,"description":"From each underarm along the side to the upper leg"}
                     }},
+                "sleeve_pitch":{"type":"object","additionalProperties":false,"required":["panel","degrees"],
+                    "description":"Use alone. Rotate one simple free-hem sleeve's initial placement about its wrapped crown, absolute 0.1–5 degrees. Positive toward world +Z, negative away. No pattern change or collision guarantee.",
+                    "properties":{"panel":{"type":"string"},"degrees":{"type":"number","minimum":-5,"maximum":5}}},
                 "shoulder_slope":{"type":"object","additionalProperties":false,"required":["front","back","drop_cm"],
                     "description":"Use alone. Lower (+) or raise (-) both outer shoulders by 0.1–1.5 cm, preserving shoulder length and matching two straight sleeve caps to new armholes. Fixed underarm and neck anchors. Not a 3D placement adjustment.",
                     "properties":{"front":{"type":"string"},"back":{"type":"string"},"drop_cm":{"type":"number","minimum":-1.5,"maximum":1.5}}},

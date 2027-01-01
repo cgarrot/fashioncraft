@@ -1,5 +1,9 @@
 # Repository handoff
 
+## Isolated sleeve placement trials
+
+`preview_refit.sleeve_pitch` uses `PanelWrap::bend` and `transform_placement` around one crown, returning an absolute `Arrange` edit. It does not change the pattern or predict collision clearance. The displacement is for the authored initial placement; a new drape is required. Both this and `shoulder_slope` now reject graded projects to avoid mixing base anchors with compiled sizes. See [agent tools](agents.md#the-tools).
+
 ## Coordinated straight shoulder and sleeve-cap trials
 
 `preview_refit.shoulder_slope` in `src/agent_ops/refit/shoulder.rs` follows each sewn shoulder endpoint to the appropriate sleeve crown. It preserves shoulder lengths and the signed ease of each straight cap half independently. The six anchor moves form one `StyleLine` edit. This does not infer a body slope, rotate sleeves in space or guarantee that placement survives a tapered wrap. See [agent tools](agents.md#the-tools) for limits.

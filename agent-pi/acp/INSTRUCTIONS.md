@@ -125,6 +125,12 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   magnitude 0.1–1.5 cm); straight armholes and two straight sleeve caps only. Check both cap
   halves, grain, stripes and wrist reach. This adjusts crown shape, NOT 3D sleeve pitch. Inspect
   placement after replay, especially on tapered wraps. A nearby shoulder flag alone proves no cause.
+  To isolate placement, use `preview_refit` with only `sleeve_pitch:{panel,degrees}` on one
+  simple free-hem sleeve (±0.1–5°, positive toward world +Z). Check orientation first. Keep the
+  cut and wrap fixed. Compare small opposite swings about the wrapped crown on separate copies,
+  with a reset control. `placement_trial` describes initial positions only. Do not force a blocked
+  edit. Simulate anew and inspect both wrists, underarms and seam closure. Do not infer a better
+  pattern from a better starting pose. Pitch and slope trials exclude graded projects.
   `preview_refit` with `bust_darts` is an alternative length trial for a simple full front:
   it lowers the hem and adds TWO visible cut-and-sewn side darts, not width. Use measured or
   explicitly proposed dart tip positions, short of the bust points, and compare the side chains,

@@ -45,6 +45,10 @@ fn partner<'a>(
 }
 
 fn panel<'a>(t: &'a GarmentTemplate, id: &str) -> Result<&'a Panel, String> {
+    // Both trials operate on authored base anchors; compilation can instead use graded points.
+    if t.grading.is_some() {
+        return Err("Review graded patterns manually before shoulder or placement trials".into());
+    }
     if t.mirror_links.iter().any(|m| m.a == id || m.b == id) {
         return Err(format!("Review mirror-linked {id} manually"));
     }
@@ -201,6 +205,102 @@ pub(super) fn edit(t: &GarmentTemplate, v: &Value) -> Result<(Value, Value), Str
     ))
 }
 
+/// Swing one authored sleeve, independently of any transferred or saved drape.
+pub(super) fn pitch(t: &GarmentTemplate, v: &Value) -> Result<(Value, Value), String> {
+    use glam::{DQuat, DVec3};
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Pitch {
+        panel: String,
+        degrees: f64,
+    }
+    let Pitch { panel: id, degrees } =
+        serde_json::from_value(v.clone()).map_err(|e| format!("sleeve_pitch: {e}"))?;
+    if !(0.1..=5.).contains(&degrees.abs()) || !can_separate_refit(t) || !t.trims.is_empty() {
+        return Err(
+            "Use 0.1–5 degrees in either direction on an unconstrained project without trims"
+                .into(),
+        );
+    }
+    let sleeve = panel(t, &id)?;
+    let poly = polygon_of(sleeve)?;
+    if poly.edges
+        != [
+            "cap-right",
+            "underarm-right",
+            "hem",
+            "underarm-left",
+            "cap-left",
+        ]
+        || !poly.curves.is_empty()
+        || t.seams.iter().any(|s| {
+            s.references()
+                .any(|r| r.panel == id && r.edge.as_deref() == Some("hem"))
+        })
+        || partner(t, &id, "underarm-right", true)? != (&*id, "underarm-left", false)
+        || partner(t, &id, "underarm-left", false)? != (&*id, "underarm-right", true)
+    {
+        return Err(
+            "Pitch requires a straight five-edge sleeve, sewn underarm and unattached hem".into(),
+        );
+    }
+    let (a, edge, start) = partner(t, &id, "cap-right", true)?;
+    let (b, other, second) = partner(t, &id, "cap-left", false)?;
+    if a == b
+        || a == id
+        || b == id
+        || edge != other
+        || !matches!(edge, "armhole-right" | "armhole-left")
+        || start != (edge == "armhole-right")
+        || second != start
+    {
+        return Err(
+            "Expected both cap ends at matching shoulder tips on distinct bodice pieces".into(),
+        );
+    }
+    for mate in [a, b] {
+        let p = t
+            .panels
+            .iter()
+            .find(|p| p.id == mate)
+            .ok_or("Missing armhole panel")?;
+        let i = segment_index(p, edge)?;
+        let outline = polygon_of(p)?;
+        let n = outline.edges.len();
+        if outline.edges[if start { (i + n - 1) % n } else { (i + 1) % n }]
+            != edge.replace("armhole-", "shoulder-")
+        {
+            return Err("Armhole must run directly from the shoulder".into());
+        }
+    }
+    let wrap = t.panel_wraps.get(&id);
+    // Same mapping as template compilation, including taper and off-axis crowns.
+    let world = |uv: DVec2| {
+        let local = DVec3::new(uv.x, -uv.y, 0.);
+        sleeve
+            .placement
+            .transform(wrap.map_or(local, |w| w.bend(local)))
+    };
+    let crown = world(poly.points[0]);
+    let hem = world((poly.points[2] + poly.points[3]) * 0.5);
+    let down = sleeve.placement.rotation() * DVec3::NEG_Y;
+    let axis = down.cross(DVec3::Z);
+    if axis.length() < 0.2 || (hem - crown).dot(down) < 0.05 {
+        return Err("Ambiguous pitch axis or sleeve too short".into());
+    }
+    let q = DQuat::from_axis_angle(axis.normalize(), degrees.to_radians());
+    let to = crate::authoring::transform_placement(&sleeve.placement, crown, DVec3::ZERO, q)?;
+    let (rotation, translation) = sleeve.placement.motion_to(&to);
+    let delta = rotation * hem + translation - hem;
+    if (rotation * crown + translation).distance(crown) > 1e-8 || delta.z * degrees <= 0. {
+        return Err("Cannot swing hem in that direction about the crown".into());
+    }
+    Ok((
+        json!({"op":"Arrange","fields":{"panel":id,"placement":to,"wrap":wrap}}),
+        json!({"panel":id,"degrees":degrees,"crown_world_cm":(crown*100.).to_array(),"hem_midpoint_delta_world_cm":(delta*100.).to_array(),"rest_changed":false}),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,6 +430,87 @@ mod tests {
         };
         assert!(gap("left-front") > gap("left-back"));
         assert!(gap("right-front") < gap("right-back"));
+    }
+
+    #[test]
+    fn pitch_is_rigid_about_the_bent_crown_and_leaves_rest_untouched() {
+        use crate::garment::template::PanelWrap;
+        let mut t = block();
+        let id = "sleeve-left";
+        t.panel_wraps.insert(
+            id.into(),
+            PanelWrap {
+                axis_x_m: 0.14,
+                radius_m: 0.11,
+                max_angle_degrees: 125.,
+                half_width_m: Some(0.10),
+                taper_per_m: Some(0.25),
+            },
+        );
+        let original = serde_json::to_value(&t).unwrap();
+        let before = t.compile().unwrap();
+        for angle in [-2., 2.] {
+            let answer =
+                preview_refit(&t, &json!({"sleeve_pitch":{"panel":id,"degrees":angle}})).unwrap();
+            assert_eq!(original, serde_json::to_value(&t).unwrap());
+            let edit = &answer["edit_if_accepted"];
+            let cmd = crate::agent_edit::parse("Arrange", &edit["fields"]).unwrap();
+            let mut candidate = crate::authoring::apply(&t, cmd).unwrap().template;
+            let after = candidate.compile().unwrap();
+            assert_eq!(before.mesh.uv, after.mesh.uv);
+            let verts = before
+                .panels
+                .iter()
+                .find(|p| p.id == id)
+                .unwrap()
+                .vertices
+                .clone();
+            let x = &before.arrangement_positions;
+            let y = &after.arrangement_positions;
+            let apex = verts
+                .clone()
+                .find(|&i| before.mesh.uv[i].distance(DVec2::new(0.16, 0.)) < 1e-8)
+                .unwrap();
+            assert!(x[apex].distance(y[apex]) < 1e-10);
+            for i in 0..x.len() {
+                if !verts.contains(&i) {
+                    assert_eq!(x[i], y[i]);
+                    continue;
+                }
+                if before.mesh.uv[i].y > 0.45 {
+                    assert!((y[i].z - x[i].z) * angle > 0.);
+                }
+                for j in verts.clone() {
+                    assert!((x[i].distance(x[j]) - y[i].distance(y[j])).abs() < 1e-10);
+                }
+            }
+            candidate.panels[2].placement = t.panels[2].placement.clone();
+            assert_eq!(original, serde_json::to_value(&candidate).unwrap());
+        }
+    }
+
+    #[test]
+    fn pitch_refuses_ambiguous_axes_holds_and_attached_hems() {
+        let mut t = block();
+        let input = |d: f64| json!({"sleeve_pitch":{"panel":"sleeve-right","degrees":d}});
+        for d in [0., 0.05, 5.1, -6.] {
+            assert!(preview_refit(&t, &input(d)).is_err());
+        }
+        t.panels[3].placement.rotation_degrees.x = 90.;
+        assert!(preview_refit(&t, &input(1.)).is_err());
+        t.panels[3].placement.rotation_degrees.x = 0.;
+        t.locked_panels.insert("sleeve-right".into());
+        assert!(preview_refit(&t, &input(1.)).is_err());
+        t.locked_panels.clear();
+        t.grading = Some(crate::garment::grading::Grading::new("Sizes", &["S", "M"], 0).unwrap());
+        assert!(pitch(&t, &input(1.)["sleeve_pitch"]).is_err());
+        assert!(edit(&t, &request(0.5)["shoulder_slope"]).is_err());
+        t.grading = None;
+        let mut hem = t.seams[0].clone();
+        hem.a.panel = "sleeve-right".into();
+        hem.a.edge = Some("hem".into());
+        t.seams.push(hem);
+        assert!(pitch(&t, &input(1.)["sleeve_pitch"]).is_err());
     }
 
     #[test]

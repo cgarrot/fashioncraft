@@ -287,17 +287,22 @@ pub fn preview_refit(t: &GarmentTemplate, args: &Value) -> Result<Value, String>
         || fields.keys().any(|k| {
             !matches!(
                 k.as_str(),
-                "scales" | "side_shape" | "bust_darts" | "shoulder_slope"
+                "scales" | "side_shape" | "bust_darts" | "shoulder_slope" | "sleeve_pitch"
             )
         })
     {
         return Err(
-            "Choose only one of scales, side_shape, shoulder_slope or bust_darts; pass {} to inspect the project"
+            "Choose only one of scales, side_shape, shoulder_slope, sleeve_pitch or bust_darts; pass {} to inspect the project"
                 .into(),
         );
     }
     let mut sleeves = None;
-    let local = if let Some(v) = fields.get("shoulder_slope") {
+    let mut pitch = None;
+    let local = if let Some(v) = fields.get("sleeve_pitch") {
+        let (edit, motion) = shoulder::pitch(t, v)?;
+        pitch = Some(motion);
+        Some(edit)
+    } else if let Some(v) = fields.get("shoulder_slope") {
         let (edit, changes) = shoulder::edit(t, v)?;
         sleeves = Some(changes);
         Some(edit)
@@ -345,7 +350,12 @@ pub fn preview_refit(t: &GarmentTemplate, args: &Value) -> Result<Value, String>
     };
     if let Some(edit) = local {
         result["edit_if_accepted"] = edit;
-        result["scope"] = if let Some(changes) = sleeves {
+        result["scope"] = if let Some(motion) = pitch {
+            result["placement_trial"] = motion;
+            json!(
+                "One sleeve's initial 3D placement only, around its wrapped crown. Positive turns its longitudinal axis toward world +Z. Not a pattern or draped pose change. No collision check here. Discard after any edit; inspect placement and simulate afresh."
+            )
+        } else if let Some(changes) = sleeves {
             result["sleeves"] = changes;
             json!(
                 "Straight shoulder slope and paired sleeve crowns only; not a 3D sleeve rotation. Tapered wraps can change placement after normalization. Check placement, grain, stripes and drape. Discard after any edit."
