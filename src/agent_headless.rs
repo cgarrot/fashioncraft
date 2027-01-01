@@ -1455,6 +1455,13 @@ impl HeadlessSession {
             "grading" => self.grading(args),
             "draft_garment" => self.draft_garment_tool(args),
             "reference_case" => crate::photo_tools::reference(args).map(|v| ToolResult::json(&v)),
+            "probe_drape" => agent_ops::probe::Probe::snapshot(&self.scene, &self.settings, args)
+                .and_then(|trial| {
+                    trial
+                        .with_wall_cap(self.options.wall_seconds_cap)
+                        .run(&std::sync::atomic::AtomicBool::new(false))
+                })
+                .map(|report| ToolResult::json(&report)),
             "search_pattern_library" => {
                 agent_ops::search_pattern_library(args).map(|v| ToolResult::json(&v))
             }

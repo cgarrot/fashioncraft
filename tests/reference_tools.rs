@@ -123,6 +123,65 @@ fn library_search_filters_real_construction_without_installing_a_pattern() {
 }
 
 #[test]
+fn isolated_probe_tracks_control_and_release_without_mutation() {
+    use fashioncraft::{
+        agent_ops::probe::Probe, fitting::FittingProject, garment::GarmentTemplate,
+    };
+    use std::sync::atomic::AtomicBool;
+    let mut project = FittingProject::empty(default_avatar_path());
+    project.avatar_removed = true;
+    project.template = GarmentTemplate::two_panel_demo();
+    project.template.panels.truncate(1);
+    project.template.panels[0].pins.clear();
+    project.template.seams.clear();
+    let mut session = HeadlessSession::new(project, HeadlessOptions::default()).unwrap();
+    session.settings.gravity = glam::DVec3::ZERO;
+    let args = json!({"piece":"left","at_cm":[20,30],"pull_cm":[0,0,1]});
+    assert!(Probe::snapshot(&session.scene, &session.settings, &args).is_err());
+    session.scene.state.time = 1.;
+    for x in &mut session.scene.state.x {
+        x.z += 0.01;
+    }
+    let before = serde_json::to_value(&session.scene.state).unwrap();
+    let mut bad = args.clone();
+    bad["at_cm"] = json!([-1, 12]);
+    assert!(Probe::snapshot(&session.scene, &session.settings, &bad).is_err());
+    bad = args.clone();
+    bad["pull_cm"] = json!([3, 3, 0]);
+    assert!(Probe::snapshot(&session.scene, &session.settings, &bad).is_err());
+    assert!(
+        Probe::snapshot(&session.scene, &session.settings, &args)
+            .unwrap()
+            .run(&AtomicBool::new(true))
+            .is_err()
+    );
+    let text = session.call_tool("probe_drape", &args).joined_text();
+    let result: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("{text}"));
+    assert_eq!(result["applied"], false);
+    let vertex = json!({"piece":"left","at_cm":[0,0],"pull_cm":[0,0,1]});
+    let brush = Probe::snapshot(&session.scene, &session.settings, &vertex)
+        .unwrap()
+        .run(&AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(brush["point_only"], false);
+    let frames = result["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 14);
+    assert!(frames[5]["spring_resultant_n"].as_f64().unwrap() > 0.);
+    assert!(frames[5]["relative_mm"][2].as_f64().unwrap() > 0.);
+    assert!(
+        frames
+            .iter()
+            .all(|f| f["control_drift_mm"].as_f64().unwrap() < 1e-5)
+    );
+    assert!(
+        frames[6..]
+            .iter()
+            .all(|f| f["loaded"] == false && f["spring_resultant_n"] == 0.)
+    );
+    assert_eq!(before, serde_json::to_value(&session.scene.state).unwrap());
+}
+
+#[test]
 fn walk_seams_accepts_the_same_closed_spec_as_preview() {
     let tools = fashioncraft::agent::tools();
     let schema = |name: &str| &tools.iter().find(|t| t.name == name).unwrap().input_schema;

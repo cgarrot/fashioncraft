@@ -475,6 +475,11 @@ pub fn tools() -> Vec<Tool> {
             object(json!({"view":{"type":"string","enum":["both","front","back"]}}),&[]), false,
         ),
         tool(
+            "probe_drape",
+            "Run a short isolated CPU pull/release and free control on a resting snapshot. No scene changes. Piece ID, material [x,y] cm and world pull [x,y,z] cm of length 0.1–3. Returns displacement, seam gaps and simulated spring force, not pressure or a fit verdict.",
+            object(json!({"piece":{"type":"string"},"at_cm":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},"pull_cm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}}), &["piece","at_cm","pull_cm"]),false,
+        ),
+        tool(
             "search_pattern_library",
             "Read-only local search of bundled editable engineering templates, not user files. Optional English or French query. All required features must match; inspect partial query matches before choosing.",
             object(json!({"query":{"type":"string","maxLength":160},"require":{"type":"array","maxItems":12,"items":{"type":"string","enum":crate::agent_ops::library_features()}}}),&[]),false,

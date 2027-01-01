@@ -122,6 +122,24 @@ impl Atelier {
             "reference_case" => {
                 fashioncraft::photo_tools::reference(args).map(|v| ToolResult::json(&v))
             }
+            "probe_drape" => {
+                if self.playing {
+                    return Ok(ToolResult::error("Pause the settled drape before probing"));
+                }
+                match agent_ops::probe::Probe::snapshot(&self.scene, &self.settings, args)
+                    .and_then(agent_ops::probe::PendingProbe::start)
+                {
+                    Ok(job) => {
+                        return Err(Pending::Probe {
+                            job,
+                            settings: Box::new(self.settings.clone()),
+                            generation: self.generation,
+                            time: self.scene.state.time,
+                        });
+                    }
+                    Err(e) => Err(e),
+                }
+            }
             "search_pattern_library" => {
                 agent_ops::search_pattern_library(args).map(|v| ToolResult::json(&v))
             }
@@ -281,6 +299,28 @@ impl Atelier {
                 "A step of the Assistant's agent waits for the person; nothing else runs meanwhile.",
             )),
             Pending::Base(base) => self.continue_base_tool(ctx, base),
+            Pending::Probe {
+                job,
+                generation,
+                time,
+                settings,
+            } => {
+                if self.playing
+                    || **settings != self.settings
+                    || *generation != self.generation
+                    || *time != self.scene.state.time
+                {
+                    return Some(ToolResult::error("Scene changed; discard probe"));
+                }
+                match job.result.try_recv() {
+                    Ok(Ok(value)) => Some(ToolResult::json(&value)),
+                    Ok(Err(e)) => Some(ToolResult::error(e)),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        Some(ToolResult::error("Probe stopped without a result"))
+                    }
+                }
+            }
             Pending::Simulate {
                 until,
                 seconds,

@@ -160,6 +160,12 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   a sleeve or side seam fault. Never assign an unattributed contact to the closest layer. Compare
   one change at a time, checking partner lengths, other hotspots, strain and side fins. Missing
   comfort evidence is not a pass. Explain intentional ease rather than eliminating it blindly.
+- To test local response after a fresh settled simulation, pause and call `probe_drape` with
+  `piece`, `at_cm` inside that panel and a small world-space `pull_cm` vector. Compare loaded
+  and released frames to control drift, seam gaps and other-panel response. This is a private
+  CPU experiment, not `grab`, pressure measurement, fabric calibration or fit approval. If
+  control drift exceeds the requested displacement, treat the test as inconclusive. Do not
+  retry a timeout blindly or use the probe to hide an assembly problem.
 - For new designs, `search_pattern_library` can find bundled editable examples by text and
   required features. Read `unmatched` and inspect `inspect_construction` with the returned
   `template_id` before using a construction as an analogy. These are engineering fixtures, not

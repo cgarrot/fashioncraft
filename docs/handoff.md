@@ -1,5 +1,9 @@
 # Repository handoff
 
+## Paired transient probe
+
+`probe_drape` creates independent CPU VBD+OGC solvers for a free control and 6-step pull / 8-step release from the same paused snapshot. Studio polls a cancellable background job; headless is synchronous. Neither installs the result. See [agent tools](agents.md#the-tools). The force is a computed elastic resultant, not contact pressure. Snapshot velocity checks do not prove a new simulation since an edit.
+
 ## Read-only pattern library
 
 `src/agent_ops/library.rs` reuses `Selection::bundled` and returns explainable construction features for the bundled examples. `search_pattern_library` and `inspect_construction` share Studio and CPU headless routes. No file paths, downloads, replacement or new solver. See [agent tools](agents.md#the-tools).

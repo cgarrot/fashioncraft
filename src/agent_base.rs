@@ -841,7 +841,7 @@ pub fn gateway_tools() -> Vec<Tool> {
             "more_tools",
             "List FashionCraft's other tools (beyond the ones you have), or, with names, give \
              their full descriptions and input schemas. Run one with use_tool. They include: \
-             reference_case, optimize_candidate, walk_seams, preview_refit, diagnose_fit, search_pattern_library, inspect_construction, preview_pattern, move_points, set_segment_length, add_point, add_dart, add_pleats, seam_edit, \
+             reference_case, optimize_candidate, walk_seams, preview_refit, diagnose_fit, probe_drape, search_pattern_library, inspect_construction, preview_pattern, move_points, set_segment_length, add_point, add_dart, add_pleats, seam_edit, \
              place_piece, transform_piece, bend_segment, style_line, add_internal_line, \
              add_buttons, add_trim, place_graphic, attach_prop_3d, pin, grab, trace_on_body, set_fabric_parameters, measure_fabric, \
              set_avatar, set_pose, pose_joints, avatar_maker, grading, size_chart, \

@@ -15,6 +15,7 @@ use crate::garment::{
     template::Panel,
 };
 mod library;
+pub mod probe;
 pub use library::{inspect_construction, library_features, search_pattern_library};
 mod refit;
 use glam::{DVec2, DVec3};
