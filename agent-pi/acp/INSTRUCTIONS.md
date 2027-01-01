@@ -110,7 +110,11 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   For a local width issue on a compatible two-panel top, prefer `preview_refit` with `side_shape`
   over whole-piece scaling. Use actual front/back IDs. `front_cm` and `back_cm` are signed total
   changes per flat panel, not per side. `mid_side` bows the sides between underarm and hem;
-  `underarm` moves the upper side endpoints and affects sleeve joins. Compare each candidate
+  `underarm` moves the upper side endpoints and affects sleeve joins. For straight, single-edge
+  armholes, try `armhole_pivot` to preserve sleeve join lengths by rotating each underarm around
+  the shoulder end. Check vertical travel, side lengths, sleeve angle and underarm pressure:
+  matching lengths does not guarantee comfort. Do not straighten curves to force this option.
+  Compare each candidate
   to the unchanged baseline. Review ALL changed seams including armholes. Never call it a full
   bust adjustment. If authorized and suitable, pass `edit_if_accepted` unmodified to `edit`
   ONCE, only on the same unchanged scene; discard stale previews. Verify with `preview_refit({})`
@@ -126,7 +130,9 @@ For an explanation, answer without changing the garment. Discover unfamiliar com
   against the arm; preserve unrelated fields, change one placement at a time, and recheck.
   Never mark adaptation complete until
   `simulate` actually advanced and `check_garment(details:true)` confirms settling, closed seams,
-  no penetration and no pressure or strain alerts, even when `ok` is true.
+  no penetration and no pressure or strain alerts, even when `ok` is true. When the short check
+  says `review_required`, inspect detailed hotspots and strain plus the rest review. Missing
+  comfort evidence is not a pass. Explain intentional ease rather than eliminating it blindly.
 - Verify the result against the same reference landmarks in the check view. A passing seam count
   is not a silhouette match. Report `ok: false`, the worst zone and any unverified detail. On an
   OGC initial intersection stop pulling or pinning: inspect the affected pieces and arrangement.

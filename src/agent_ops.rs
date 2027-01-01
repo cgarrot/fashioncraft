@@ -1521,6 +1521,47 @@ mod tests {
     }
 
     #[test]
+    fn armhole_pivot_preserves_both_straight_sleeve_joins_and_shoulders() {
+        use crate::garment::presets::{GarmentKind, basic};
+        let mut t = basic(GarmentKind::Dress, 1);
+        let request = |width: f64| json!({"side_shape":{"zone":"armhole_pivot","front":"front","back":"back","front_cm":width,"back_cm":width}});
+        let span = |g: &GarmentTemplate| {
+            let p = &g.panels[0];
+            let poly = p.polygon.as_ref().unwrap();
+            poly.points[segment_index(p, "side-right").unwrap()].x
+                - poly.points[segment_index(p, "armhole-left").unwrap()].x
+        };
+        for width in [-2., 4.] {
+            let result = preview_refit(&t, &request(width)).unwrap();
+            let edit = &result["edit_if_accepted"];
+            let cmd = crate::agent_edit::parse("StyleLine", &edit["fields"]).unwrap();
+            let after = authoring::apply(&t, cmd).unwrap().template;
+            assert!((span(&after) - span(&t) - width / 100.).abs() < 1e-10);
+            for id in ["front", "back"] {
+                for edge in [
+                    "armhole-left",
+                    "armhole-right",
+                    "shoulder-left",
+                    "shoulder-right",
+                    "hem",
+                ] {
+                    assert!((length(&after, id, edge) - length(&t, id, edge)).abs() < 1e-10);
+                }
+            }
+        }
+        t.panels[0].polygon.as_mut().unwrap().curves.insert(
+            "armhole-right".into(),
+            [DVec2::new(0.73, 0.12), DVec2::new(0.74, 0.18)],
+        );
+        assert!(
+            preview_refit(&t, &request(2.))
+                .unwrap_err()
+                .contains("straight armhole")
+        );
+        assert!(preview_refit(&shirt(), &request(2.)).is_err());
+    }
+
+    #[test]
     fn local_shape_replays_as_one_edit_and_preserves_shoulders() {
         let t = shirt();
         let width = |t: &GarmentTemplate, mid: bool| {

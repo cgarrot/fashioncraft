@@ -308,7 +308,7 @@ impl Atelier {
                 // The check comes with it: simulate, then check_garment, was two calls each time.
                 let check = (problem.is_none())
                     .then(|| fashioncraft::agent_check::brief(&self.garment_check()));
-                let ok = check.as_ref().is_some_and(|c| c["ok"] == json!(true));
+                let next = fashioncraft::agent_check::simulation_advice(check.as_ref());
                 let mut answer = json!({
                     "execution": "studio",
                     "gpu_requested": self.gpu,
@@ -324,23 +324,11 @@ impl Atelier {
                     "warnings": self.simulate_warnings(&summary),
                     "check": check,
                     "status": self.status,
-                    "next": if ok {
-                        "The check is ok: nothing to fix"
-                    } else {
-                        "Fix what check lists, then simulate again; check_garment with details \
-                         true gives every number, with view a picture"
-                    },
+                    "next": next,
                 });
                 if let Some(text) = built.take() {
                     // What was built comes first; then look at it before correcting.
                     answer["built"] = json!(text);
-                    answer["next"] = json!(if ok {
-                        "Built and checked. Take a screenshot to compare it with what was asked; \
-                         correct only what differs, two or three changes at most"
-                    } else {
-                        "Built. Fix what check lists, or take a screenshot to compare it with \
-                         what was asked; two or three corrections at most, then simulate"
-                    });
                 }
                 let mut result = ToolResult::json(&answer);
                 let _ = seconds;

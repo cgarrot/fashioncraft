@@ -119,6 +119,18 @@ struct SideShape {
 enum Zone {
     MidSide,
     Underarm,
+    ArmholePivot,
+}
+
+/// Move the lower endpoint along a circle about the shoulder, keeping the
+/// downward branch. A curved armhole would need its handles rotated as well.
+fn pivot_dy(span: glam::DVec2, dx: f64) -> Result<f64, String> {
+    let x = span.x + dx;
+    let y = (span.length_squared() - x * x).sqrt();
+    if !(span.y >= 0.05 && y >= 0.05 && (y - span.y).abs() <= 0.03) {
+        return Err("Armhole pivot requires at least 5 cm drop and at most 3 cm vertical travel; try a smaller change".into());
+    }
+    Ok(y - span.y)
 }
 
 /// Positive widths add cloth, half at each side. The two panels need not receive equal shares.
@@ -197,6 +209,32 @@ fn shape_edit(t: &GarmentTemplate, input: &Value) -> Result<Value, String> {
             let dx = sign * cm / 200.;
             match shape.zone {
                 Zone::Underarm => moves.push(json!([id, [top], [dx, 0.]])),
+                Zone::ArmholePivot => {
+                    let shoulder = if adjacent == top {
+                        (top + 1) % n
+                    } else {
+                        adjacent
+                    };
+                    let suffix = edge.strip_prefix("side-").unwrap();
+                    let beyond = if adjacent == top {
+                        shoulder
+                    } else {
+                        (shoulder + n - 1) % n
+                    };
+                    if neighbour != &format!("armhole-{suffix}")
+                        || poly.edges[beyond] != format!("shoulder-{suffix}")
+                        || poly.curves.contains_key(neighbour)
+                    {
+                        return Err(format!(
+                            "{id}: pivot requires a single straight armhole-{suffix} between shoulder and side"
+                        ));
+                    }
+                    let dy = pivot_dy(a - poly.points[shoulder], dx)?;
+                    if b.y - a.y - dy < 0.10 {
+                        return Err(format!("{id}: pivot leaves too little side length"));
+                    }
+                    moves.push(json!([id, [top], [dx, dy]]));
+                }
                 // At t=1/2 the cubic's two interior Bernstein weights sum to 3/4.
                 Zone::MidSide => bends.push(json!([id, edge, [dx * 4. / 3., 0.]])),
             }

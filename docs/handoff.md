@@ -1,5 +1,9 @@
 # Repository handoff
 
+## Straight-armhole pivot and fit feedback
+
+`preview_refit.side_shape.zone = armhole_pivot` keeps the straight shoulder-to-underarm length fixed during width trials. It rejects curved or integrated sleeve edges and excessive vertical travel. Compare adjoining seams and re-simulate; it is not an apex-based full bust adjustment. The brief check now distinguishes `review_required` (including small over-limit hotspots, missing comfort evidence and rest flags) from the legacy `ok` summary. Both adapters share the same next-step guidance. No change to physical thresholds.
+
 ## Local bodice width trials (feature/agent-pattern-audit)
 
 `preview_refit.side_shape` builds a disposable `StyleLine` edit for local side curvature or underarm width. Use only on the unchanged document and review rest mismatches before and after. No new persisted command, automatic fit or unrestricted slash-and-spread. `StyleLine` now resolves implicit board origins before normalization so editing the back does not move it over the front. See [agent workflow](agents.md) for restrictions.

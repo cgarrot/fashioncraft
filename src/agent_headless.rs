@@ -1290,7 +1290,7 @@ impl HeadlessSession {
         let check = problem
             .is_none()
             .then(|| agent_check::brief(&self.garment_check()));
-        let ok = check.as_ref().is_some_and(|c| c["ok"] == json!(true));
+        let next = agent_check::simulation_advice(check.as_ref());
         let mut answer = json!({
             "execution": "headless_cpu",
             "gpu_requested": false,
@@ -1305,23 +1305,11 @@ impl HeadlessSession {
             "check": check,
             "comfort": summary["comfort"],
             "status": self.status,
-            "next": if ok {
-                "The check is ok: nothing to fix"
-            } else {
-                "Fix what check lists, then simulate again; check_garment with details true \
-                 gives every number, with view a picture"
-            },
+            "next": next,
             "note": "Headless: CPU simulation, seconds are simulated seconds",
         });
         if let Some(text) = built {
             answer["built"] = json!(text);
-            answer["next"] = json!(if ok {
-                "Built and checked. Take a screenshot to compare it with what was asked; correct \
-                 only what differs, two or three changes at most"
-            } else {
-                "Built. Fix what check lists, or take a screenshot to compare it with what was \
-                 asked; two or three corrections at most, then simulate"
-            });
         }
         let mut result = ToolResult::json(&answer);
         result.is_error = problem.is_some();

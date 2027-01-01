@@ -101,6 +101,9 @@ pub fn brief(report: &Value) -> Value {
     let mut out = serde_json::json!({
         "ok": report["ok"],
         "rest_review_count": report["rest_review"]["review_count"],
+        "strain_flag_count": report["strain_over_limit"].as_array().map(Vec::len),
+        "pressure_flag_count": report["pressure_over_limit"].as_array().map(Vec::len),
+        "pressure_measured": report["pressure_measured"],
         "simulated": report["simulated"],
         "problems": report["problems"],
         "seams": {
@@ -114,15 +117,44 @@ pub fn brief(report: &Value) -> Value {
             "peak_p95_kpa": comfort["peak_p95_kpa"],
             "worst_ratio": comfort["worst_ratio"],
             "worst_zone": comfort["worst_zone"],
+            "over_limit_hotspots": comfort["hotspots"].as_array().map(|spots| spots.iter().filter(|spot| spot["over_limit"] == true).count()),
         });
     }
     if report.get("simulation_paused").is_some() {
         out["simulation_paused"] = report["simulation_paused"].clone();
     }
-    if report["ok"] != Value::Bool(true) {
-        out["details"] = "check_garment with details true gives every number and location".into();
+    out["review_required"] = json!(
+        report["ok"] != true
+            || report["simulated"] != true
+            || report["settling"]["settled"] != true
+            || report["pressure_measured"] != true
+            || out["strain_flag_count"] != 0
+            || out["pressure_flag_count"] != 0
+            || out["rest_review_count"] != 0
+            // Legacy triangle pressure is not a zone-weighted comfort assessment.
+            || out["comfort"]["over_limit_hotspots"] != 0
+            || out["comfort"]["worst_ratio"].as_f64().is_none_or(|r| r > 1.)
+    );
+    out.as_object_mut()
+        .unwrap()
+        .retain(|_, value| !value.is_null());
+    if out["review_required"] == true {
+        out["details"] = "check_garment with details true".into();
     }
     out
+}
+
+/// Both adapters use the same guidance, including when a draft was just built.
+pub fn simulation_advice(check: Option<&Value>) -> &'static str {
+    match check {
+        None => "Inspect the simulation problem before trying again.",
+        Some(c) if c["review_required"] != false => {
+            "Review check_garment(details:true) for local strain, pressure, placement and settling. Inspect preview_refit for unexplained rest differences even if ok is true. Do not automatically resize or approve."
+        }
+        Some(_) => {
+            "Compare the result with the requested landmarks and view. A clear check alone does not establish fit or visual fidelity."
+        }
+    }
 }
 
 /// Pattern choices that rarely make sense, found by the segments' names (drafted pieces and
@@ -1062,10 +1094,32 @@ mod tests {
         assert!(short.get("strain_over_limit").is_none());
         assert!(short["details"].as_str().unwrap().contains("details true"));
         assert!(short.to_string().len() < full.to_string().len());
-        // All well: no pointer to details.
+        // A legacy ok without pressure evidence is not sufficient.
         let ok = brief(&json!({"ok": true, "simulated": true, "problems": [],
             "seams": {"total": 4, "open": []}, "settling": {"settled": true}}));
-        assert!(ok.get("details").is_none());
+        assert_eq!(ok["review_required"], true); // No pressure evidence.
+    }
+
+    #[test]
+    fn localized_excess_still_requires_review_when_the_coarse_check_passes() {
+        let mut full = json!({"ok":true,"simulated":true,"pressure_measured":true,"pressure_over_limit":[],"strain_over_limit":[],"rest_review":{"review_count":0},"settling":{"settled":true},"comfort":{"worst_ratio":0.9,"hotspots":[]}});
+        assert_eq!(brief(&full)["review_required"], false);
+        assert!(brief(&full).get("details").is_none());
+        full["comfort"]["worst_ratio"] = json!(1.89);
+        assert_eq!(brief(&full)["review_required"], true);
+        full["comfort"]["worst_ratio"] = json!(1.0);
+        full["comfort"]["hotspots"] = json!([{"over_limit":true}]);
+        assert_eq!(brief(&full)["review_required"], true);
+        let comfort = full["comfort"].take();
+        assert_eq!(brief(&full)["review_required"], true);
+        full["comfort"] = comfort;
+        full["comfort"]["hotspots"] = json!([]);
+        full["strain_over_limit"] = json!([{"worst":22.8}]);
+        let short = brief(&full);
+        assert_eq!(short["ok"], true);
+        assert_eq!(short["strain_flag_count"], 1);
+        assert_eq!(short["review_required"], true);
+        assert!(simulation_advice(Some(&short)).contains("check_garment"));
     }
 
     use super::*;
