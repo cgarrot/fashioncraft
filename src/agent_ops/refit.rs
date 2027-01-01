@@ -80,9 +80,18 @@ fn review(t: &GarmentTemplate, before: Option<&GarmentTemplate>, full: bool) -> 
             row["a"] = json!(s.side(false).map(label).collect::<Vec<_>>());
             row["b"] = json!(s.side(true).map(label).collect::<Vec<_>>());
             row["reverse_b"] = json!(s.reverse_b);
-            // These commands change geometry and ease permissions, not seam order or IDs.
+            if s.references().any(|r| r.reversed) {
+                row["a_reversed"] = json!(s.side(false).map(|r| r.reversed).collect::<Vec<_>>());
+                row["b_reversed"] = json!(s.side(true).map(|r| r.reversed).collect::<Vec<_>>());
+            }
+            // Existing seams stay in order. New dart legs have no previous measurement.
             if let Some(old) = before {
-                row["before"] = json!(measurements(old, i));
+                row["before"] = json!(
+                    old.seams
+                        .get(i)
+                        .filter(|prev| prev.id == s.id)
+                        .and_then(|_| measurements(old, i))
+                );
             }
         }
         rows.push(row);
@@ -273,17 +282,38 @@ fn shape_edit(t: &GarmentTemplate, input: &Value) -> Result<Value, String> {
 /// The ordinary authoring transaction on a private candidate. Never install or simulate it.
 pub fn preview_refit(t: &GarmentTemplate, args: &Value) -> Result<Value, String> {
     let fields = args.as_object().ok_or("Expected an object")?;
-    if fields.len() > 1 || fields.keys().any(|k| k != "scales" && k != "side_shape") {
+    if fields.len() > 1
+        || fields
+            .keys()
+            .any(|k| !matches!(k.as_str(), "scales" | "side_shape" | "bust_darts"))
+    {
         return Err(
-            "Pass scales or side_shape, not both; omit both to inspect the current project".into(),
+            "Choose only one of scales, side_shape or bust_darts; pass {} to inspect the project"
+                .into(),
         );
     }
-    let local = fields
-        .get("side_shape")
-        .map(|v| shape_edit(t, v))
-        .transpose()?;
+    let local = if let Some(v) = fields.get("bust_darts") {
+        let params = v.as_object().ok_or("bust_darts requires an object")?;
+        if params.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "front" | "back" | "extra_cm" | "tip_spacing_cm" | "tip_y_cm" | "mouth_drop_cm"
+            )
+        }) {
+            return Err("Unknown bust_darts field".into());
+        }
+        Some(json!({"op":"BustDarts","fields":v}))
+    } else {
+        fields
+            .get("side_shape")
+            .map(|v| shape_edit(t, v))
+            .transpose()?
+    };
     let candidate = if let Some(edit) = &local {
-        let cmd = crate::agent_edit::parse("StyleLine", &edit["fields"])?;
+        let cmd = crate::agent_edit::parse(
+            edit["op"].as_str().ok_or("Missing operation")?,
+            &edit["fields"],
+        )?;
         Some(authoring::apply(t, cmd)?.template)
     } else if fields.contains_key("scales") {
         let cmd = crate::agent_edit::parse("FitPieces", args)?;
@@ -306,9 +336,15 @@ pub fn preview_refit(t: &GarmentTemplate, args: &Value) -> Result<Value, String>
     };
     if let Some(edit) = local {
         result["edit_if_accepted"] = edit;
-        result["scope"] = json!(
-            "Flat panel width, not body girth. Review adjoining arcs before editing. Discard this payload after any change to the project."
-        );
+        result["scope"] = if fields.contains_key("bust_darts") {
+            json!(
+                "Length only, with two real cut-and-sewn darts. No automatic apex inference, width gain or fit guarantee. Review new seams (before: null); discard after any edit."
+            )
+        } else {
+            json!(
+                "Flat panel width, not body girth. Review adjoining arcs before editing. Discard this payload after any change to the project."
+            )
+        };
     }
     result["candidate"] = json!(candidate.is_some());
     result["applied"] = json!(false);

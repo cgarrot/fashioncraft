@@ -479,6 +479,15 @@ pub fn tools() -> Vec<Tool> {
             "Read-only current project seam walk in mm, including notch intervals. Pass {} for current, or FitPieces fields {scales:[[panel_id,[x_factor,y_factor]],...]} for before/after without editing. Review differences over 2 mm even with ease allowed. No placement or fit validation.",
             object(json!({
                 "scales":{"type":"array","minItems":1,"items":{"type":"array","minItems":2,"maxItems":2}},
+                "bust_darts":{"type":"object","additionalProperties":false,
+                    "description":"Instead of scales or side_shape: add front length with two real cut-and-sewn side darts. Full front and back with single straight front sides, separate armholes and continuous hem. Supply dart tips, NOT bust points. No width gain. Only replay edit_if_accepted on unchanged project with approval.",
+                    "required":["front","back","extra_cm","tip_spacing_cm","tip_y_cm","mouth_drop_cm"],"properties":{
+                        "front":{"type":"string"},"back":{"type":"string"},
+                        "extra_cm":{"type":"number","minimum":0.5,"maximum":5},
+                        "tip_spacing_cm":{"type":"number","minimum":6,"maximum":50,"description":"Distance between the two dart tips, centred between underarms"},
+                        "tip_y_cm":{"type":"number","minimum":5,"maximum":65,"description":"Down from the highest front contour anchor"},
+                        "mouth_drop_cm":{"type":"number","minimum":2,"maximum":25,"description":"From each underarm along the side to the upper leg"}
+                    }},
                 "side_shape": {"type":"object","additionalProperties":false,
                     "description":"Instead of scales, change local flat widths on two bodice pieces without tapered wraps joined at side-left and side-right. Signed cm per panel, split equally at both sides. mid_side bows the side at cubic t=0.5; underarm moves its upper anchor horizontally; armhole_pivot rotates that anchor around the shoulder to preserve a straight armhole's length. Review all seams before sending edit_if_accepted to edit on the unchanged project.",
                     "required":["front","back","zone","front_cm","back_cm"],"properties":{

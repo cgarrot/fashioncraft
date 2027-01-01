@@ -250,6 +250,8 @@ For local shaping, an alternative to `scales` is `{"side_shape":{"front":"front"
 
 Supported topology: two bodice pieces without tapered wraps, with full active `side-left` and `side-right` joins adjacent to `armhole-` or `sleeve-under-` edges, no torn or zipped side seams, mirror-linked targets, trims or user holds. The preview does not move sleeve pieces, rebalance changed armholes, or prove a better fit.
 
+For front length rather than width, a third alternative is `{"bust_darts":{"front":"front","back":"bodice-back","extra_cm":2,"tip_spacing_cm":26,"tip_y_cm":25,"mouth_drop_cm":5}}`. These illustrative dimensions are not sizing defaults. Measure between intended dart tips (not anatomical bust points), down from the highest front contour anchor and along each side from its underarm to the upper leg. Compare the original seams and the two new `before: null` entries. The command changes the design: obtain approval before passing `edit_if_accepted` once to `edit` on the same unchanged project. See [cut-and-sewn darts](authoring.md#cut-and-sewn-darts). Neither draped front balance nor ease is determined by the flat length increment.
+
 In short checks `review_required` supplements, not replaces, `ok`. Inspect detailed checks for localized strain, over-limit body hotspots (even if too small to affect `ok`), incomplete pressure evidence, settling and unconfirmed seam differences. A triangle pressure fallback is not the same as a body comfort assessment. Both Studio and headless simulation responses keep this guidance even when a build immediately preceded the simulation.
 
 **Settings › Limits and usage › Review › Pause every N steps** (off by default): it stops after that many steps; the

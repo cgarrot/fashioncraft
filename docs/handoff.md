@@ -1,5 +1,9 @@
 # Repository handoff
 
+## Front length with paired side darts
+
+`preview_refit.bust_darts` uses the real `BustDarts` authoring command without installing its result. Replaying on an unchanged project creates two cutouts, four equal-paired legs and two new seams. The entire opposing back sides remain sewn. This changes construction and does not infer a body apex or replace an unchanged dartless knit design. See [authoring](authoring.md#paired-side-darts-for-extra-front-length) and `tests/bust_darts.rs` for restrictions and geometric invariants.
+
 ## Straight-armhole pivot and fit feedback
 
 `preview_refit.side_shape.zone = armhole_pivot` keeps the straight shoulder-to-underarm length fixed during width trials. It rejects curved or integrated sleeve edges and excessive vertical travel. Compare adjoining seams and re-simulate; it is not an apex-based full bust adjustment. The brief check now distinguishes `review_required` (including small over-limit hotspots, missing comfort evidence and rest flags) from the legacy `ok` summary. Both adapters share the same next-step guidance. No change to physical thresholds.
